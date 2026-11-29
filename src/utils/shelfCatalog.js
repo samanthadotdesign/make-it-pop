@@ -1,30 +1,26 @@
 import { writable } from 'svelte/store';
 import { recordAlbums } from './recordAlbums.js';
+import { vinylLabelPalettes } from './vinylLabelPalettes.js';
 import { vinylTreatments } from './vinylTreatments.js';
-const floatOnId = '7tuJKZre2zfUdz0ERsqR1L';
 
-const artwork = {
-	[floatOnId]: 'float',
-	'public-domain-lo-fi-2': 'galaxy',
-	'to-chill-and-stay-awake': 'water',
-	'after-dark': 'dusk'
-};
-
-const shelfTints = {
-	float: '#7a77e8',
-	galaxy: '#8f75b5',
-	water: '#498bd4',
-	dusk: '#e7927c'
-};
+function labelColorFor(id) {
+	const palette = vinylLabelPalettes[id];
+	if (!palette?.length) return undefined;
+	// Seed the choice by ID so an album has the same label on the shelf and the turntable.
+	let hash = 2166136261;
+	for (let i = 0; i < id.length; i++) {
+		hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+	}
+	return palette[(hash >>> 0) % palette.length];
+}
 
 export function recordOnShelf(record) {
-	const finish = artwork[record.id];
-	const treatment = vinylTreatments[finish];
+	const treatment = vinylTreatments[record.id];
 	return {
 		...record,
-		finish,
 		treatment,
-		tint: shelfTints[finish] ?? record.color ?? '#a49bab',
+		labelColor: labelColorFor(record.id),
+		tint: treatment?.color ?? record.color ?? '#a49bab',
 		path: Array.isArray(record.tracks) ? `/listen/${record.id}` : `/playlist/${record.id}`
 	};
 }

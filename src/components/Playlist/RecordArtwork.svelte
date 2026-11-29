@@ -6,10 +6,10 @@
 	export let spinning = false;
 	export let smoothSpin = false;
 	export let reducedMotion = false;
-	export let animate = true;
+	export let visible = null;
 	export let beveled = false;
 
-	const waterMotion = { from: 0, to: 2, durationMs: 2000, loopMode: 'boomerang' };
+	const waterMotion = { from: 0, to: 2, durationMs: 2000, loopMode: 'loop' };
 	const assetRoot = `${base}/images/shelf`;
 
 	function spinRecord(node, initialOptions) {
@@ -75,12 +75,11 @@
 <div
 	class="record"
 	class:beveled
-	class:dusk={record.finish === 'dusk'}
 	aria-hidden="true"
-	style="--pressing: {record.color ?? record.tint}"
+	style:--pressing={record.treatment?.color ?? record.color ?? record.tint}
 >
 	{#if beveled}
-		<span class="rim" style="--rim-color: {record.treatment?.color ?? record.color ?? record.tint}">
+		<span class="rim">
 			<span class="rim-side" />
 		</span>
 	{/if}
@@ -88,22 +87,21 @@
 	<div class="face">
 		<div class="rotor" class:spinning use:spinRecord={{ spinning, smoothSpin, reducedMotion }}>
 			{#if record.treatment}
-				<div class="shader" style="--pressing: {record.treatment.color}">
+				<div class="shader">
 					<VinylShader
 						kind={record.treatment.kind}
 						properties={record.treatment.properties}
-						{animate}
-						playheadTimeline={record.finish === 'water' ? waterMotion : null}
+						{visible}
+						playheadTimeline={record.treatment.kind === 'water' ? waterMotion : null}
 						on:surface
 					/>
 				</div>
-				<img class="grooves" src="{assetRoot}/{record.finish}-grooves.svg" alt="" />
-				<span
-					class="label"
-					style:background-color={record.finish === 'water'
-						? 'rgb(255 255 255 / 0.5)'
-						: record.treatment.label}
+				<img
+					class="grooves"
+					src="{assetRoot}/{record.treatment.kind === 'moving' ? 'float' : 'water'}-grooves.svg"
+					alt=""
 				/>
+				<span class="label" style:background-color={record.labelColor} />
 			{:else}
 				<div class="pressing">
 					<span class="label plain-label" />
@@ -128,10 +126,6 @@
 		pointer-events: none;
 	}
 
-	.dusk {
-		inset: 3%;
-	}
-
 	.beveled,
 	.rim {
 		transform-style: preserve-3d;
@@ -140,8 +134,8 @@
 	.rim {
 		/* The playable model's pressing is 0.0225 units thick and 3.003 units across. */
 		--rim-depth: calc(var(--size) * 0.0075);
-		--rim-light: color-mix(in srgb, var(--rim-color) 84%, white);
-		--rim-shade: color-mix(in srgb, var(--rim-color) 80%, #17151d);
+		--rim-light: color-mix(in srgb, var(--pressing) 84%, white);
+		--rim-shade: color-mix(in srgb, var(--pressing) 80%, #17151d);
 	}
 
 	.rim::before,
@@ -164,7 +158,7 @@
 	}
 
 	.rim-side {
-		background: var(--rim-color);
+		background: var(--pressing);
 		transform: translateZ(calc(var(--rim-depth) * -0.65)) scale(0.997);
 	}
 

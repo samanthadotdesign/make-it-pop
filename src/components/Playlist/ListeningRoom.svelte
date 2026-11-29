@@ -25,6 +25,7 @@
 	let deck;
 	let audio;
 	let recordSource = null;
+	let previewSource = null;
 	let trackIndex = record.tracks.findIndex(({ src }) => src);
 	let playing = false;
 	let started = false;
@@ -180,6 +181,7 @@
 	}
 
 	function openPreview(next) {
+		if (preview?.record.id !== next.id) previewSource = null;
 		preview = {
 			record: next,
 			trackIndex: next.tracks.findIndex(({ src }) => src),
@@ -193,6 +195,7 @@
 		if (!preview) return;
 		infoOpen = preview.previousInfoOpen;
 		preview = null;
+		previewSource = null;
 	}
 
 	function openRecord(next, playOnArrival, returning) {
@@ -230,6 +233,7 @@
 		paused = false;
 		infoOpen = preview?.record.id === next.id && infoOpen;
 		preview = null;
+		previewSource = null;
 		status = '';
 		selectRecord(next, index);
 		deckVersion += 1;
@@ -273,7 +277,10 @@
 		}
 
 		selectRecord(swap.record);
-		if (preview?.record.id === swap.record.id) preview = null;
+		if (preview?.record.id === swap.record.id) {
+			preview = null;
+			previewSource = null;
+		}
 		// The old pressing is out of frame. Let the new artwork reach the deck before it inserts.
 		await tick();
 		if (exchange !== swap) return;
@@ -340,7 +347,22 @@
 	{#if record.treatment}
 		{#key record.id}
 			<div class="texture" aria-hidden="true">
-				<RecordArtwork {record} on:surface={(event) => (recordSource = event.detail.canvas)} />
+				<RecordArtwork
+					{record}
+					visible={visible && !preview}
+					on:surface={(event) => (recordSource = event.detail.canvas)}
+				/>
+			</div>
+		{/key}
+	{/if}
+	{#if preview?.record.treatment}
+		{#key preview.record.id}
+			<div class="texture" aria-hidden="true">
+				<RecordArtwork
+					record={preview.record}
+					{visible}
+					on:surface={(event) => (previewSource = event.detail.canvas)}
+				/>
 			</div>
 		{/key}
 	{/if}
@@ -352,7 +374,7 @@
 					<TurntableScene
 						bind:this={deck}
 						recordColor={record.treatment?.color ?? record.color}
-						labelColor={record.treatment?.label}
+						labelColor={record.labelColor}
 						{recordSource}
 						visible={visible && !preview}
 						inspectable={paused && !exchange}
@@ -366,7 +388,9 @@
 				{#key preview.record.id}
 					<TurntableScene
 						recordColor={preview.record.treatment?.color ?? preview.record.color}
-						labelColor={preview.record.treatment?.label}
+						labelColor={preview.record.labelColor}
+						recordSource={previewSource}
+						{visible}
 					/>
 				{/key}
 			{/if}

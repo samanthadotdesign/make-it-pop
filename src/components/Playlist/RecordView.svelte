@@ -299,7 +299,6 @@
 							spinning={index === activeIndex}
 							smoothSpin={desktop}
 							{reducedMotion}
-							animate={index === activeIndex}
 							beveled
 							on:surface={(event) => (shaderSurfaces[record.id] = event.detail.canvas)}
 						/>

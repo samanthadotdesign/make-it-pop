@@ -7,6 +7,9 @@ const figmaShaders = {
 };
 
 let deviceRequest;
+const figmaRenderers = new Map();
+let webGL;
+let gradientSurface;
 
 function getDevice() {
 	if (!navigator.gpu) return null;
@@ -16,7 +19,10 @@ function getDevice() {
 			.then((adapter) => adapter?.requestDevice())
 			.catch(() => null);
 		deviceRequest.then((device) => {
-			if (device) device.lost.then(() => (deviceRequest = undefined));
+			device?.lost.then(() => {
+				deviceRequest = undefined;
+				figmaRenderers.clear();
+			});
 		});
 	}
 	return deviceRequest;
@@ -33,8 +39,10 @@ async function createFigmaRenderer(kind, initialProperties) {
 	context.configure({ device, format, alphaMode: 'premultiplied' });
 	const state = {};
 	const frame = { state, output: null, time: 0, params: initialProperties };
+	let lost = false;
 
 	function draw(width, height, time, params) {
+		if (lost) return false;
 		if (surface.width !== width) surface.width = width;
 		if (surface.height !== height) surface.height = height;
 		frame.output = context.getCurrentTexture();
@@ -71,7 +79,22 @@ async function createFigmaRenderer(kind, initialProperties) {
 		return null;
 	}
 
-	return { surface, draw, destroy, name: 'figma-webgpu', lost: device.lost };
+	device.lost.then(() => {
+		lost = true;
+		destroy();
+	});
+	return { surface, draw, name: 'figma-webgpu' };
+}
+
+function getFigmaRenderer(kind, properties) {
+	if (!figmaRenderers.has(kind)) {
+		// Each render gets a separate time and palette, even when it shares a pipeline.
+		figmaRenderers.set(
+			kind,
+			createFigmaRenderer(kind, properties).catch(() => null)
+		);
+	}
+	return figmaRenderers.get(kind);
 }
 
 function compile(gl, type, source) {
@@ -102,49 +125,54 @@ const waterDefaults = {
 	center: { x: 50, y: 50 }
 };
 
-function createStaticRenderer(kind) {
-	const surface = document.createElement('canvas');
+const movingDefaultStops = [
+	{ position: 0, color: { r: 0.43, g: 0.43, b: 1 } },
+	{ position: 0.5, color: { r: 0.67, g: 0.44, b: 0.86 } },
+	{ position: 1, color: { r: 1, g: 0, b: 0.6078 } }
+];
+
+function movingStops(properties) {
+	return properties.gradient?.stops?.length ? properties.gradient.stops : movingDefaultStops;
+}
+
+function createGradientRenderer(kind) {
+	if (!gradientSurface) gradientSurface = document.createElement('canvas');
+	const surface = gradientSurface;
 	const context = surface.getContext('2d');
 	const cssColor = ({ r, g, b, a = 1 }) => `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`;
 
 	return {
 		surface,
-		name: 'static',
+		name: 'animated-2d-fallback',
 		draw(width, height, time, properties) {
-			surface.width = width;
-			surface.height = height;
+			if (surface.width !== width) surface.width = width;
+			if (surface.height !== height) surface.height = height;
+			const phase = time * 0.00055;
 			const gradient = context.createRadialGradient(
-				width * 0.33,
-				height * 0.37,
+				width * (0.33 + 0.16 * Math.sin(phase)),
+				height * (0.37 + 0.12 * Math.sin(phase * 0.72)),
 				0,
 				width * 0.5,
 				height * 0.5,
 				width * 0.71
 			);
-			const defaults = webGlUniforms(kind, properties);
 			if (kind === 'moving') {
-				const stops = properties.gradient?.stops ?? [
-					{ position: 0, color: defaults.color1 },
-					{ position: 0.5, color: defaults.color2 },
-					{ position: 1, color: defaults.color3 }
-				];
-				for (const { position, color } of stops) {
+				for (const { position, color } of movingStops(properties)) {
 					gradient.addColorStop(Math.max(0, Math.min(1, position)), cssColor(color));
 				}
 			} else if (kind === 'galaxy') {
-				gradient.addColorStop(0, cssColor(defaults.nebulaColor));
-				gradient.addColorStop(0.5, cssColor(defaults.gradientStart));
-				gradient.addColorStop(1, cssColor(defaults.gradientEnd));
+				const { nebulaColor, gradientStart, gradientEnd } = { ...galaxyDefaults, ...properties };
+				gradient.addColorStop(0, cssColor(nebulaColor));
+				gradient.addColorStop(0.5, cssColor(gradientStart));
+				gradient.addColorStop(1, cssColor(gradientEnd));
 			} else {
-				gradient.addColorStop(0, cssColor(defaults.highlightColor));
-				gradient.addColorStop(0.6, cssColor(defaults.waterColor));
+				const { highlightColor, waterColor } = { ...waterDefaults, ...properties };
+				gradient.addColorStop(0, cssColor(highlightColor));
+				gradient.addColorStop(0.6, cssColor(waterColor));
 			}
+			context.clearRect(0, 0, width, height);
 			context.fillStyle = gradient;
 			context.fillRect(0, 0, width, height);
-		},
-		destroy() {
-			surface.width = 1;
-			surface.height = 1;
 		}
 	};
 }
@@ -152,21 +180,46 @@ function createStaticRenderer(kind) {
 function webGlUniforms(kind, props) {
 	if (kind === 'galaxy') return { ...galaxyDefaults, ...props };
 	if (kind === 'water') return { ...waterDefaults, ...props };
-	const stops = props.gradient?.stops;
+	const stops = movingStops(props);
+	const first = stops[0];
+	const middle = stops[Math.floor(stops.length / 2)];
+	const last = stops[stops.length - 1];
 	return {
-		color1: stops?.[0]?.color ?? { r: 0.43, g: 0.43, b: 1 },
-		color2: stops?.[Math.floor(stops.length / 2)]?.color ?? { r: 0.67, g: 0.44, b: 0.86 },
-		color3: stops?.[stops.length - 1]?.color ?? { r: 1, g: 0, b: 0.6078 },
-		twist: Math.min(0.35, (props.twist ?? 0.04) * 1.8 + (props.warp ?? 0.26) * 0.2),
+		color1: first.color,
+		color2: middle.color,
+		color3: last.color,
+		firstStop: first.position,
+		middleStop: middle.position,
+		lastStop: last.position,
+		gradientBalance: props.gradientBalance ?? 0,
+		intensity: props.intensity ?? 4.29,
+		detail: props.detail ?? 1.78,
+		zoom: props.zoom ?? 72,
+		twist: props.twist ?? 0.04,
+		warp: props.warp ?? 0.26,
 		morphSpeed: props.morphSpeed ?? 3.74,
 		rotationSpeed: props.rotationSpeed ?? 12
 	};
 }
 
-function createWebGLRenderer(kind) {
+function createWebGLSurface() {
 	const surface = document.createElement('canvas');
 	const gl = surface.getContext('webgl2', { alpha: true, preserveDrawingBuffer: true });
-	if (!gl) return null;
+	const renderers = new Map();
+	surface.addEventListener('webglcontextlost', (event) => event.preventDefault());
+	surface.addEventListener('webglcontextrestored', () => renderers.clear());
+	return { surface, gl, renderers };
+}
+
+function getWebGLRenderer(kind) {
+	if (!webGL) webGL = createWebGLSurface();
+	const { surface, gl, renderers } = webGL;
+	if (!gl || gl.isContextLost()) return null;
+	if (!renderers.has(kind)) renderers.set(kind, createWebGLRenderer(surface, gl, kind));
+	return renderers.get(kind);
+}
+
+function createWebGLRenderer(surface, gl, kind) {
 	const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader);
 	const fragment = compile(gl, gl.FRAGMENT_SHADER, vinylShaders[kind]);
 	if (!vertex || !fragment) {
@@ -191,6 +244,7 @@ function createWebGLRenderer(kind) {
 	}
 
 	function draw(width, height, time, props) {
+		if (gl.isContextLost() || webGL.renderers.get(kind) !== renderer) return false;
 		if (surface.width !== width) surface.width = width;
 		if (surface.height !== height) surface.height = height;
 		gl.viewport(0, 0, width, height);
@@ -209,15 +263,18 @@ function createWebGLRenderer(kind) {
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 	}
 
-	return {
+	const renderer = {
 		surface,
 		draw,
-		name: kind === 'moving' ? 'gradient-webgl-fallback' : 'figma-webgl-port',
-		destroy() {
-			gl.deleteProgram(program);
-			gl.getExtension('WEBGL_lose_context')?.loseContext();
-		}
+		name: kind === 'moving' ? 'gradient-webgl-fallback' : 'figma-webgl-port'
 	};
+	return renderer;
+}
+
+function playheadTimeline({ kind, properties, playheadTimeline }) {
+	if (playheadTimeline || kind !== 'water') return playheadTimeline;
+	const from = properties.playhead ?? 0;
+	return { from, to: from + 2, durationMs: 2000, loopMode: 'boomerang' };
 }
 
 export function attachVinylShader(canvas, initialOptions) {
@@ -225,8 +282,10 @@ export function attachVinylShader(canvas, initialOptions) {
 	if (!context) return {};
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let options = initialOptions;
+	let timeline = playheadTimeline(options);
 	let renderer;
 	let initialization = 0;
+	let initializing = false;
 	let disposed = false;
 	let intersecting = false;
 	let needsRender = true;
@@ -235,22 +294,19 @@ export function attachVinylShader(canvas, initialOptions) {
 	let previousTime = null;
 	let ready = false;
 
+	function canRender() {
+		return !document.hidden && (options.visible ?? intersecting);
+	}
+
 	function shouldAnimate() {
-		if (
-			!options.animate ||
-			reducedMotion.matches ||
-			document.hidden ||
-			renderer?.name === 'static' ||
-			!(options.visible ?? intersecting)
-		)
-			return false;
-		if (options.kind !== 'water') return true;
-		const timeline = options.playheadTimeline;
-		return timeline && (timeline.loopMode !== 'once' || elapsed < timeline.durationMs);
+		return (
+			options.animate &&
+			!reducedMotion.matches &&
+			(options.kind !== 'water' || timeline.loopMode !== 'once' || elapsed < timeline.durationMs)
+		);
 	}
 
 	function getProperties() {
-		const timeline = options.playheadTimeline;
 		if (!timeline || reducedMotion.matches) return options.properties;
 		const position = timeline.durationMs > 0 ? elapsed / timeline.durationMs : 1;
 		let progress = Math.min(1, position);
@@ -268,12 +324,17 @@ export function attachVinylShader(canvas, initialOptions) {
 	}
 
 	function schedule() {
-		if (disposed || !renderer || frame) return;
+		if (disposed || frame || !canRender()) return;
+		if (!renderer) {
+			if (!initializing) initialize();
+			return;
+		}
 		if (needsRender || shouldAnimate()) frame = requestAnimationFrame(draw);
 	}
 
 	function draw(time) {
 		frame = 0;
+		if (!canRender()) return;
 		const playing = shouldAnimate();
 		const delta = previousTime === null ? 0 : time - previousTime;
 		if (!needsRender && playing && previousTime !== null && delta < 31) {
@@ -287,7 +348,13 @@ export function attachVinylShader(canvas, initialOptions) {
 		const height = Math.round((canvas.clientHeight || 320) * ratio);
 		if (canvas.width !== width) canvas.width = width;
 		if (canvas.height !== height) canvas.height = height;
-		renderer.draw(width, height, reducedMotion.matches ? 0 : elapsed, getProperties());
+		if (
+			renderer.draw(width, height, reducedMotion.matches ? 0 : elapsed, getProperties()) === false
+		) {
+			setRenderer(null);
+			invalidate();
+			return;
+		}
 		context.clearRect(0, 0, width, height);
 		context.drawImage(renderer.surface, 0, 0);
 		if (!ready) {
@@ -299,30 +366,20 @@ export function attachVinylShader(canvas, initialOptions) {
 		schedule();
 	}
 
-	async function initialize(webGlOnly = false) {
-		const version = ++initialization;
-		renderer?.destroy();
-		renderer = null;
-		ready = false;
+	function setRenderer(backend) {
+		renderer = backend ?? getWebGLRenderer(options.kind) ?? createGradientRenderer(options.kind);
+		canvas.dataset.shaderRenderer = renderer.name;
+	}
+
+	async function initialize() {
 		const { kind, properties } = options;
 		if (!figmaShaders[kind]) return;
-		let backend = null;
-		if (!webGlOnly) {
-			try {
-				backend = await createFigmaRenderer(kind, properties);
-			} catch {
-				// Shader-capable browsers may still lack a usable WebGPU adapter.
-			}
-		}
-		if (disposed || version !== initialization) {
-			backend?.destroy();
-			return;
-		}
-		renderer = backend ?? createWebGLRenderer(kind) ?? createStaticRenderer(kind);
-		canvas.dataset.shaderRenderer = renderer.name;
-		renderer?.lost?.then(() => {
-			if (!disposed && renderer === backend) initialize(true);
-		});
+		const version = ++initialization;
+		initializing = true;
+		const backend = await getFigmaRenderer(kind, properties);
+		if (disposed || version !== initialization) return;
+		initializing = false;
+		setRenderer(backend);
 		invalidate();
 	}
 
@@ -344,20 +401,25 @@ export function attachVinylShader(canvas, initialOptions) {
 	}
 	reducedMotion.addEventListener('change', motionChanged);
 	document.addEventListener('visibilitychange', motionChanged);
-	initialize();
+	schedule();
 
 	return {
 		update(next) {
 			const changedKind = options.kind !== next.kind;
 			if (options.visible !== next.visible || options.animate !== next.animate) previousTime = null;
 			options = next;
+			timeline = playheadTimeline(options);
 			if (changedKind) {
+				initialization += 1;
+				initializing = false;
+				cancelAnimationFrame(frame);
+				frame = 0;
+				renderer = null;
+				ready = false;
 				elapsed = 0;
 				previousTime = null;
-				initialize();
-			} else {
-				invalidate();
 			}
+			invalidate();
 		},
 		destroy() {
 			disposed = true;
@@ -366,7 +428,6 @@ export function attachVinylShader(canvas, initialOptions) {
 			document.removeEventListener('visibilitychange', motionChanged);
 			visibility?.disconnect();
 			size?.disconnect();
-			renderer?.destroy();
 		}
 	};
 }

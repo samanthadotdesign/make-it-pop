@@ -119,26 +119,83 @@ void main() {
 }
 `;
 
-// Browser fallback for the Figma mesh shader on devices without WebGPU.
+// A projected, animated color field for browsers that cannot render the authored mesh.
 const moving = `${header}
 uniform vec3 color1;
 uniform vec3 color2;
 uniform vec3 color3;
+uniform float firstStop;
+uniform float middleStop;
+uniform float lastStop;
+uniform float gradientBalance;
+uniform float intensity;
+uniform float detail;
+uniform float zoom;
 uniform float twist;
+uniform float warp;
 uniform float morphSpeed;
 uniform float rotationSpeed;
 
+float hashCell(vec3 cell) {
+	vec3 p = fract(cell * vec3(0.1031, 0.11369, 0.13787));
+	p += dot(p, p.yzx + 19.19);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 p) {
+	vec3 cell = floor(p);
+	vec3 local = fract(p);
+	vec3 weight = local * local * (3.0 - 2.0 * local);
+	float bottom = mix(
+		mix(hashCell(cell), hashCell(cell + vec3(1, 0, 0)), weight.x),
+		mix(hashCell(cell + vec3(0, 1, 0)), hashCell(cell + vec3(1, 1, 0)), weight.x),
+		weight.y
+	);
+	float top = mix(
+		mix(hashCell(cell + vec3(0, 0, 1)), hashCell(cell + vec3(1, 0, 1)), weight.x),
+		mix(hashCell(cell + vec3(0, 1, 1)), hashCell(cell + vec3(1, 1, 1)), weight.x),
+		weight.y
+	);
+	return mix(bottom, top, weight.z);
+}
+
+vec3 rotateAround(vec3 p, vec3 axis, float angle) {
+	float c = cos(angle);
+	return p * c + cross(axis, p) * sin(angle) + axis * dot(axis, p) * (1.0 - c);
+}
+
+vec3 gradientAt(float position) {
+	float low = smoothstep(firstStop, max(firstStop + 0.0001, middleStop), position);
+	float high = smoothstep(middleStop, max(middleStop + 0.0001, lastStop), position);
+	return mix(mix(color1, color2, low), color3, high);
+}
+
 void main() {
-	float phase = elapsed * morphSpeed * 0.23;
-	float a = 0.25 * sin(elapsed * rotationSpeed * 0.035);
-	vec2 p = uv - 0.5;
-	vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * p + 0.5;
-	float bend = sin((q.y - 0.33) * 3.5 + 0.18 * sin(phase));
-	float projection = q.x + bend * twist + 0.075 * cos(q.y * 4.0 - phase);
-	vec3 hue = mix(color1, color2, smoothstep(0.1, 0.68, projection));
-	hue = mix(hue, color3, smoothstep(0.35, 1.14, projection));
-	float lighting = 0.92 + 0.08 * cos((q.y - 0.5) * 2.8);
-	outputColor = vec4(hue * lighting, 1.0);
+	vec2 centered = (uv - 0.5) * vec2(resolution.x / resolution.y, -1.0);
+	vec2 p = centered * 1.25 * exp2((42.0 - clamp(zoom, 0.0, 100.0)) * 0.018);
+	float radiusSquared = dot(p, p);
+	vec3 direction = normalize(vec3(p, sqrt(max(0.0001, 1.0 - radiusSquared))));
+	float rotation = elapsed * clamp(rotationSpeed, 0.0, 100.0) * 0.0009;
+	direction = rotateAround(direction, vec3(1.0, 0.0, 0.0), 0.24);
+	direction = rotateAround(direction, normalize(vec3(0.36, 0.81, 0.46)), -rotation);
+	vec3 twistAxis = normalize(vec3(-0.68, 0.54, 0.49));
+	float axial = dot(direction, twistAxis);
+	direction = rotateAround(direction, twistAxis, -axial * clamp(twist, 0.0, 7.0));
+
+	float morphTime = elapsed * max(morphSpeed, 0.0);
+	float frequency = mix(1.05, 3.4, clamp(detail / 5.0, 0.0, 1.0));
+	vec3 field = direction * frequency + vec3(1.7, 3.1, 5.3);
+	field += morphTime * vec3(0.082, -0.023, 0.061);
+	vec3 curl = sin(field.yzx * 1.38 + vec3(0.7, -1.1, 0.4) - morphTime * 0.037);
+	field += curl * clamp(warp, 0.0, 5.0) * 0.32;
+	float broad = noise3(field);
+	float fine = noise3(field * 2.02 + vec3(3.7, 1.9, 6.3));
+	float contrast = 1.20 + clamp(intensity, 0.0, 5.0) * 0.15;
+	float surface = 0.5 + (mix(broad, fine, 0.23) - 0.5) * contrast;
+	float backdrop = 0.5 + dot(centered * vec2(1.0, -1.0), vec2(0.44, 0.56));
+	float position = mix(surface, backdrop, smoothstep(0.92, 1.05, radiusSquared));
+	float balance = exp2(-2.0 * clamp(gradientBalance / 100.0, -1.0, 1.0));
+	outputColor = vec4(gradientAt(pow(clamp(position, 0.0, 1.0), balance)), 1.0);
 }
 `;
 
