@@ -7,6 +7,8 @@
 	export let animate = true;
 	export let visible = null;
 	export let playheadTimeline = null;
+	export let maxRenderSize = null;
+	export let sampleMotion = null;
 
 	const dispatch = createEventDispatcher();
 	const surface = (canvas) => dispatch('surface', { canvas });
@@ -15,7 +17,17 @@
 
 <canvas
 	aria-hidden="true"
-	use:attachVinylShader={{ kind, properties, animate, visible, playheadTimeline, surface, frame }}
+	use:attachVinylShader={{
+		kind,
+		properties,
+		animate,
+		visible,
+		playheadTimeline,
+		maxRenderSize,
+		sampleMotion,
+		surface,
+		frame
+	}}
 />
 
 <style>

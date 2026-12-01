@@ -12,6 +12,7 @@
 	const listening = writable(null);
 	setContext(listeningSessionContext, listening);
 	let roomRecord;
+	let prefersVisualizer = true;
 
 	$: pathname = $page.url.pathname.slice(base.length);
 	$: deckRecord = pathname.startsWith('/listen/')
@@ -21,6 +22,7 @@
 		if (deckRecord) roomRecord = deckRecord;
 		else if (pathname !== '/') {
 			roomRecord = undefined;
+			prefersVisualizer = true;
 			$listening = null;
 		}
 	}
@@ -28,7 +30,10 @@
 	$: returnToSession = !!deckRecord && $page.url.searchParams.get('return') === '1';
 </script>
 
-<Nav sessionRecord={$listening?.record} />
+<Nav
+	sessionRecord={$listening?.record}
+	visualizerActive={!!deckRecord?.treatment && prefersVisualizer}
+/>
 <slot />
 {#if roomRecord}
 	<div hidden={!deckRecord}>
@@ -37,6 +42,7 @@
 			visible={!!deckRecord}
 			{autoplay}
 			{returnToSession}
+			bind:prefersVisualizer
 			bind:nowPlaying={$listening}
 		/>
 	</div>

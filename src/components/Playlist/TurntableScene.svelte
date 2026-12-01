@@ -24,6 +24,8 @@
 	export let recordColor;
 	export let labelColor;
 	export let recordSource = null;
+	export let backdropSource = null;
+	export let backdropActive = false;
 	export let inspectable = false;
 	export let visible = true;
 
@@ -38,6 +40,8 @@
 	let controls;
 	let press;
 	let recordTexture;
+	let backdropTexture;
+	let backdropFramePending = false;
 	let ready = false;
 	let unavailable = false;
 	let pendingCue = false;
@@ -91,6 +95,48 @@
 	function redrawMotion() {
 		needsDraw = true;
 		finishMotion = true;
+	}
+
+	export function refreshBackdrop() {
+		backdropFramePending = true;
+	}
+
+	function updateBackdrop(stage) {
+		if (backdropSource !== (backdropTexture?.image ?? null)) {
+			backdropTexture?.dispose();
+			backdropTexture = backdropSource ? new CanvasTexture(backdropSource) : null;
+			if (backdropTexture) {
+				backdropTexture.colorSpace = SRGBColorSpace;
+				backdropTexture.generateMipmaps = false;
+				backdropTexture.minFilter = LinearFilter;
+				backdropTexture.matrixAutoUpdate = false;
+			}
+			stage.setBackdrop(backdropTexture);
+			needsDraw = true;
+		}
+		if (!backdropTexture) return;
+
+		if (backdropFramePending) {
+			backdropFramePending = false;
+			backdropTexture.needsUpdate = true;
+			needsDraw = true;
+		}
+
+		// Match the room shader even when the canvas slides to make room for the track list.
+		const room = backdropSource.getBoundingClientRect();
+		const viewport = canvas.getBoundingClientRect();
+		if (!room.width || !room.height) return;
+		const x = (viewport.left - room.left) / room.width;
+		const y = (room.bottom - viewport.bottom) / room.height;
+		const width = viewport.width / room.width;
+		const height = viewport.height / room.height;
+		const { offset, repeat } = backdropTexture;
+		if (offset.x !== x || offset.y !== y || repeat.x !== width || repeat.y !== height) {
+			offset.set(x, y);
+			repeat.set(width, height);
+			backdropTexture.updateMatrix();
+			needsDraw = true;
+		}
 	}
 
 	export function start() {
@@ -214,6 +260,7 @@
 			controls?.dispose();
 			optics?.dispose();
 			stage?.dispose();
+			backdropTexture?.dispose();
 			if (model) disposeModel(model.root);
 			renderer?.dispose();
 			model = undefined;
@@ -303,6 +350,7 @@
 					publishMotion(motion);
 					return;
 				}
+				updateBackdrop(stage);
 
 				const rotation = reduceMotion ? 0 : motion.rotation;
 				const coverMoving = Math.abs(motion.cover - previousCover) > 0.0001;
@@ -375,7 +423,7 @@
 	});
 </script>
 
-<div class="turntable stage">
+<div class="turntable stage" class:backdrop={backdropActive}>
 	{#if unavailable}
 		<img src="{base}/models/studio-hero.jpg" alt="Clear acrylic turntable with silver hardware" />
 	{:else if !ready}
@@ -411,6 +459,10 @@
 		height: 100%;
 		overflow: hidden;
 		background: var(--player-background, #c8c8c8);
+	}
+
+	.stage.backdrop {
+		background: transparent;
 	}
 
 	img,

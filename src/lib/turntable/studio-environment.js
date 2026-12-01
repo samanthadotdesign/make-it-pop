@@ -48,24 +48,45 @@ export function createStudioStage(renderer, scene, modelRoot) {
 	];
 	const frameScale = new T.Vector3();
 	const studioScale = { value: 1 };
+	const studioBackdrop = { value: null };
+	const studioBackdropUv = { value: new T.Matrix3() };
+	const studioHasBackdrop = { value: false };
 	floorMaterial.onBeforeCompile = (shader) => {
 		shader.uniforms.studioFeet = { value: footContacts };
 		shader.uniforms.studioPlinth = { value: plinthContact };
 		shader.uniforms.studioScale = studioScale;
+		shader.uniforms.studioBackdrop = studioBackdrop;
+		shader.uniforms.studioBackdropUv = studioBackdropUv;
+		shader.uniforms.studioHasBackdrop = studioHasBackdrop;
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <common>', '#include <common>\nvarying vec3 vStudioPosition;')
+			.replace(
+				'#include <common>',
+				'#include <common>\nvarying vec3 vStudioPosition;\nvarying vec3 vStudioClip;'
+			)
 			.replace(
 				'#include <begin_vertex>',
 				'#include <begin_vertex>\nvStudioPosition=(modelMatrix*vec4(transformed,1.0)).xyz;'
+			)
+			.replace(
+				'#include <project_vertex>',
+				'#include <project_vertex>\nvStudioClip = gl_Position.xyw;'
 			);
 		shader.fragmentShader = shader.fragmentShader
 			.replace(
 				'#include <common>',
 				`#include <common>
         varying vec3 vStudioPosition;
+        varying vec3 vStudioClip;
         uniform vec3 studioFeet[4];
         uniform vec3 studioPlinth;
-        uniform float studioScale;`
+        uniform float studioScale;
+        uniform sampler2D studioBackdrop;
+        uniform mat3 studioBackdropUv;
+        uniform bool studioHasBackdrop;`
+			)
+			.replace(
+				'#include <shadowmap_pars_fragment>',
+				'#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>'
 			)
 			.replace(
 				'#include <color_fragment>',
@@ -87,9 +108,20 @@ export function createStudioStage(renderer, scene, modelRoot) {
         float deckMask = exp(-1.55 * dot(deckXY, deckXY));
         occlusion *= 1.0 - 0.20 * deckMask * exp(-deckGap * 1.35);
         diffuseColor.rgb *= sweep * occlusion;`
+			)
+			.replace(
+				'#include <fog_fragment>',
+				`#include <fog_fragment>
+        if (studioHasBackdrop) {
+          vec2 screenUv = vStudioClip.xy / vStudioClip.z * 0.5 + 0.5;
+          vec2 backdropUv = (studioBackdropUv * vec3(screenUv, 1.0)).xy;
+          vec3 color = texture2D(studioBackdrop, backdropUv).rgb;
+          float shadow = mix(0.80, 1.0, getShadowMask());
+          gl_FragColor = linearToOutputTexel(vec4(color * occlusion * shadow, 1.0));
+        }`
 			);
 	};
-	floorMaterial.customProgramCacheKey = () => 'at-lpa2-studio-sweep-v1';
+	floorMaterial.customProgramCacheKey = () => 'at-lpa2-studio-sweep-v2';
 	const floor = new T.Mesh(new T.PlaneGeometry(180 * scale, 180 * scale), floorMaterial);
 	floor.name = 'NeutralStudioSweep';
 	floor.rotation.x = -Math.PI / 2;
@@ -115,6 +147,12 @@ export function createStudioStage(renderer, scene, modelRoot) {
 	return {
 		floor,
 		setExplosion,
+		setBackdrop(texture) {
+			studioBackdrop.value = texture;
+			studioHasBackdrop.value = !!texture;
+			studioBackdropUv.value = texture?.matrix ?? studioBackdropUv.value;
+			scene.background = texture ?? backdrop;
+		},
 		dispose() {
 			scene.remove(floor, fill, key, rim);
 			floor.geometry.dispose();

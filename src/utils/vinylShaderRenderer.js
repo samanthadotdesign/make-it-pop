@@ -86,15 +86,16 @@ async function createFigmaRenderer(kind, initialProperties) {
 	return { surface, draw, name: 'figma-webgpu' };
 }
 
-function getFigmaRenderer(kind, properties) {
-	if (!figmaRenderers.has(kind)) {
-		// Each render gets a separate time and palette, even when it shares a pipeline.
+function getFigmaRenderer(kind, properties, fullSize) {
+	// The background has its own render target so it and the record can draw at different sizes.
+	const key = fullSize ? `${kind}:background` : kind;
+	if (!figmaRenderers.has(key)) {
 		figmaRenderers.set(
-			kind,
+			key,
 			createFigmaRenderer(kind, properties).catch(() => null)
 		);
 	}
-	return figmaRenderers.get(kind);
+	return figmaRenderers.get(key);
 }
 
 function compile(gl, type, source) {
@@ -306,14 +307,14 @@ export function attachVinylShader(canvas, initialOptions) {
 		);
 	}
 
-	function getProperties() {
-		if (!timeline || reducedMotion.matches) return options.properties;
+	function getProperties(properties) {
+		if (!timeline || reducedMotion.matches) return properties;
 		const position = timeline.durationMs > 0 ? elapsed / timeline.durationMs : 1;
 		let progress = Math.min(1, position);
 		if (timeline.loopMode === 'loop') progress = position % 1;
 		if (timeline.loopMode === 'boomerang') progress = 1 - Math.abs((position % 2) - 1);
 		return {
-			...options.properties,
+			...properties,
 			playhead: timeline.from + (timeline.to - timeline.from) * progress
 		};
 	}
@@ -341,15 +342,27 @@ export function attachVinylShader(canvas, initialOptions) {
 			schedule();
 			return;
 		}
-		if (playing) elapsed += delta;
+		const motion = playing ? options.sampleMotion?.(options.properties, delta) : null;
+		if (playing) elapsed += delta * (motion?.speed ?? 1);
 		previousTime = playing ? time : null;
-		const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
-		const width = Math.round((canvas.clientWidth || 320) * ratio);
-		const height = Math.round((canvas.clientHeight || 320) * ratio);
+		const canvasWidth = canvas.clientWidth || 320;
+		const canvasHeight = canvas.clientHeight || 320;
+		const ratio = Math.min(
+			window.devicePixelRatio || 1,
+			1.5,
+			(options.maxRenderSize ?? Infinity) / Math.max(canvasWidth, canvasHeight)
+		);
+		const width = Math.max(1, Math.round(canvasWidth * ratio));
+		const height = Math.max(1, Math.round(canvasHeight * ratio));
 		if (canvas.width !== width) canvas.width = width;
 		if (canvas.height !== height) canvas.height = height;
 		if (
-			renderer.draw(width, height, reducedMotion.matches ? 0 : elapsed, getProperties()) === false
+			renderer.draw(
+				width,
+				height,
+				reducedMotion.matches ? 0 : elapsed,
+				getProperties(motion?.properties ?? options.properties)
+			) === false
 		) {
 			setRenderer(null);
 			invalidate();
@@ -372,11 +385,11 @@ export function attachVinylShader(canvas, initialOptions) {
 	}
 
 	async function initialize() {
-		const { kind, properties } = options;
+		const { kind, properties, maxRenderSize } = options;
 		if (!figmaShaders[kind]) return;
 		const version = ++initialization;
 		initializing = true;
-		const backend = await getFigmaRenderer(kind, properties);
+		const backend = await getFigmaRenderer(kind, properties, !!maxRenderSize);
 		if (disposed || version !== initialization) return;
 		initializing = false;
 		setRenderer(backend);

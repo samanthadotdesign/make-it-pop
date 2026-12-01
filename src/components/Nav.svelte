@@ -9,6 +9,7 @@
 	import { activeShelfRecord } from '@utils/shelfCatalog.js';
 
 	export let sessionRecord = undefined;
+	export let visualizerActive = false;
 
 	$: pathname = $page.url.pathname.slice(base.length);
 	$: isCustomizePage = pathname.endsWith('/customize');
@@ -24,6 +25,7 @@
 		class:legacy-player={isPlaylistPage}
 		class:has-shelf-session={isHomePage && !!sessionRecord}
 		class:listening={isListening}
+		class:visualizer-active={isListening && visualizerActive}
 	>
 		<a href="{base}/">make it pop</a>
 		<div class="actions">
@@ -72,7 +74,7 @@
 		pointer-events: auto;
 	}
 
-	.listening::before {
+	.listening:not(.visualizer-active)::before {
 		content: '';
 		position: absolute;
 		z-index: -1;

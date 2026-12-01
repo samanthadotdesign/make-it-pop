@@ -8,9 +8,11 @@
 	export let reducedMotion = false;
 	export let visible = null;
 	export let beveled = false;
+	export let textureStrength = 'subtle';
 
 	const waterMotion = { from: 0, to: 2, durationMs: 2000, loopMode: 'loop' };
-	const assetRoot = `${base}/images/shelf`;
+	const surfaceRoot = `${base}/images/vinyl-surface`;
+	$: surfaceStrength = (record.textureStrength ?? textureStrength) === 'strong' ? 'strong' : 'subtle';
 
 	function spinRecord(node, initialOptions) {
 		let rotation;
@@ -96,11 +98,6 @@
 						on:surface
 					/>
 				</div>
-				<img
-					class="grooves"
-					src="{assetRoot}/{record.treatment.kind === 'moving' ? 'float' : 'water'}-grooves.svg"
-					alt=""
-				/>
 				<span class="label" style:background-color={record.labelColor} />
 			{:else}
 				<div class="pressing">
@@ -108,6 +105,13 @@
 				</div>
 			{/if}
 		</div>
+		<!-- The surface catches a fixed light while the artwork rotates beneath it. -->
+		<img
+			class="surface"
+			src="{surfaceRoot}/vinyl-surface-{surfaceStrength}.png"
+			alt=""
+			draggable="false"
+		/>
 	</div>
 </div>
 
@@ -189,16 +193,16 @@
 		background-color: var(--pressing);
 	}
 
-	.grooves,
+	.surface,
 	.label {
 		position: absolute;
 		display: block;
 	}
 
-	.grooves {
-		inset: 0.33%;
-		width: 99.34%;
-		height: 99.34%;
+	.surface {
+		inset: 0;
+		width: 100%;
+		height: 100%;
 	}
 
 	.label {
@@ -207,8 +211,7 @@
 	}
 
 	.pressing {
-		background: repeating-radial-gradient(circle, transparent 0 3px, #1111 3.5px 4px),
-			var(--pressing);
+		background: var(--pressing);
 	}
 
 	.plain-label {

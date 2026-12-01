@@ -11,7 +11,13 @@
 		<img class="deck-outline" src="{assetRoot}/deck-outline.svg" alt="" />
 		<img class="arm" src="{assetRoot}/deck-arm.svg" alt="" />
 	{:else}
-		<img class:pause={name === 'pause'} src="{assetRoot}/{name}.svg" alt="" />
+		<img
+			class:pause={name === 'pause'}
+			class:beats={name === 'beats'}
+			class:beats-off={name === 'beats-off'}
+			src="{assetRoot}/{name}.svg"
+			alt=""
+		/>
 	{/if}
 </span>
 
@@ -53,5 +59,16 @@
 		inset: 20.833% 33.333%;
 		width: 33.334%;
 		height: 58.334%;
+	}
+
+	.beats,
+	.beats-off {
+		width: auto;
+		height: auto;
+	}
+
+	.beats {
+		top: 3px;
+		left: 3px;
 	}
 </style>

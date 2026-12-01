@@ -6,9 +6,11 @@
 	import {
 		getListeningAudio,
 		playListeningAudio,
+		prepareListeningAnalysis,
 		primeListeningAudio
 	} from '@utils/listeningAudio.js';
 	import { activeShelfRecord, shelfRecords } from '@utils/shelfCatalog.js';
+	import ListeningBackdrop from './ListeningBackdrop.svelte';
 	import RecordArtwork from './RecordArtwork.svelte';
 	import ShelfIcon from './ShelfIcon.svelte';
 	import TurntableScene from './TurntableScene.svelte';
@@ -18,14 +20,17 @@
 	export let visible = true;
 	export let returnToSession = false;
 	export let nowPlaying = null;
+	export let prefersVisualizer = true;
 
 	let record = initialRecord;
 	let arrivalKey;
 	let deckVersion = 0;
 	let deck;
+	let previewDeck;
 	let audio;
 	let recordSource = null;
 	let previewSource = null;
+	let backdropSource = null;
 	let trackIndex = record.tracks.findIndex(({ src }) => src);
 	let playing = false;
 	let started = false;
@@ -63,6 +68,13 @@
 	$: nowPlaying = started
 		? { record, track, status, canPause: !!canPause, canToggle, togglePlayback }
 		: null;
+	$: hasVisualizer = visible && !!displayedRecord.treatment;
+	$: visualizerActive = hasVisualizer && prefersVisualizer;
+	$: if (!visualizerActive) backdropSource = null;
+
+	function toggleVisualizer() {
+		prefersVisualizer = !prefersVisualizer;
+	}
 
 	function cancelPlayback() {
 		request += 1;
@@ -81,6 +93,7 @@
 	function start(fromGesture = false) {
 		if (exchange || !record.tracks[trackIndex]?.src) return;
 		if (fromGesture) primeListeningAudio();
+		else prepareListeningAnalysis();
 		started = true;
 		cueing = true;
 		paused = false;
@@ -343,7 +356,23 @@
 	}}
 />
 
-<main class="room" class:playlist-open={infoOpen}>
+<main
+	class="room"
+	class:playlist-open={infoOpen}
+	class:playlist-scrolled={infoOpen && infoScrollTop > 1}
+	class:visualizer-active={visualizerActive}
+>
+	{#if visualizerActive}
+		<div class="visualizer-background" aria-hidden="true">
+			<ListeningBackdrop
+				treatment={displayedRecord.treatment}
+				playing={playing && !preview}
+				animate={!started || !!preview || cueing || playing}
+				on:surface={(event) => (backdropSource = event.detail.canvas)}
+				on:frame={() => (preview ? previewDeck : deck)?.refreshBackdrop()}
+			/>
+		</div>
+	{/if}
 	{#if record.treatment}
 		{#key record.id}
 			<div class="texture" aria-hidden="true">
@@ -376,6 +405,8 @@
 						recordColor={record.treatment?.color ?? record.color}
 						labelColor={record.labelColor}
 						{recordSource}
+						backdropSource={preview ? null : backdropSource}
+						backdropActive={visualizerActive && !preview}
 						visible={visible && !preview}
 						inspectable={paused && !exchange}
 						on:cue={onCue}
@@ -387,9 +418,12 @@
 			{#if preview}
 				{#key preview.record.id}
 					<TurntableScene
+						bind:this={previewDeck}
 						recordColor={preview.record.treatment?.color ?? preview.record.color}
 						labelColor={preview.record.labelColor}
 						recordSource={previewSource}
+						{backdropSource}
+						backdropActive={visualizerActive}
 						{visible}
 					/>
 				{/key}
@@ -486,6 +520,17 @@
 		</div>
 	{/if}
 
+	{#if hasVisualizer}
+		<button
+			class="icon-button visualizer-toggle"
+			type="button"
+			aria-label={visualizerActive ? 'Switch to gray background' : 'Beats visualizer'}
+			on:click={toggleVisualizer}
+		>
+			<ShelfIcon name={visualizerActive ? 'beats' : 'beats-off'} />
+		</button>
+	{/if}
+
 	<div class="controls">
 		{#if infoOpen && showingPlayback}
 			<div
@@ -555,6 +600,12 @@
 		background: var(--player-background);
 	}
 
+	.visualizer-background {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+	}
+
 	.texture {
 		position: absolute;
 		inset: 72px auto auto 0;
@@ -599,6 +650,10 @@
 		z-index: 2;
 		inset: auto 0 var(--control-offset);
 		background: var(--player-background);
+	}
+
+	.visualizer-active .controls {
+		background: #ffffff40;
 	}
 
 	.progress {
@@ -663,6 +718,25 @@
 		opacity: 0.35;
 		cursor: default;
 	}
+
+	.visualizer-toggle {
+		position: absolute;
+		z-index: 2;
+		right: 22px;
+		bottom: calc(var(--bottom) + 16px);
+		transition: bottom var(--layout-motion);
+	}
+
+	@media (max-width: 767px) {
+		.playlist-open .visualizer-toggle {
+			bottom: calc(var(--bottom) + var(--panel-peek) + 16px);
+		}
+
+		.playlist-scrolled .visualizer-toggle {
+			visibility: hidden;
+		}
+	}
+
 	.info-close :global(.icon) {
 		transform: rotate(45deg);
 	}
@@ -803,6 +877,11 @@
 			background: #ffffff30;
 		}
 
+		.visualizer-toggle {
+			right: calc(var(--sidebar-inset) + 1px);
+			bottom: calc(var(--control-offset) + (var(--bottom) - 44px) / 2);
+		}
+
 		.toolbar {
 			min-height: calc(var(--bottom) - 2px);
 			gap: 0;
@@ -871,6 +950,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.model,
+		.visualizer-toggle,
 		.played.advancing {
 			transition: none;
 		}

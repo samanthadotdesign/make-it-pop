@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createLabelRelief } from './vinyl-surface.js';
 import {
 	createPlaybackMotion,
 	CUE_LEVER_UP,
@@ -65,6 +66,9 @@ export async function loadTurntable(source, { displayScale } = {}) {
 	// The label's small separation from the vinyl can round to the same depth when zoomed out.
 	label.material.polygonOffset = true;
 	label.material.polygonOffsetUnits = -4;
+	// Keep the embedded vinyl groove maps; give the paper label its own pressed rings.
+	label.material.bumpMap = createLabelRelief();
+	label.material.bumpScale = 0.0045;
 	const ring = line && new T.Vector3(...line.userData.antiSkateLine.ring);
 	const yawAtRadius = trackTonearm(arm, stylus, spindle);
 
