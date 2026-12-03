@@ -2,8 +2,6 @@
 	import { browser } from '$app/env';
 	import { base } from '$app/paths';
 	import { page } from '$app/stores';
-	import { login } from '@stores/spotify.js';
-	import Searchbar from '@components/Searchbar.svelte';
 	import InlineSvg from 'svelte-inline-svg';
 	import ShelfIcon from '@components/Playlist/ShelfIcon.svelte';
 	import { activeShelfRecord } from '@utils/shelfCatalog.js';
@@ -11,7 +9,7 @@
 	export let sessionRecord = undefined;
 	export let visualizerActive = false;
 
-	$: pathname = $page.url.pathname.slice(base.length);
+	$: pathname = $page.url.pathname.slice(base.length) || '/';
 	$: isCustomizePage = pathname.endsWith('/customize');
 	$: isAlbumPage = pathname.startsWith('/albums/');
 	$: isPlaylistPage = isAlbumPage || (pathname.startsWith('/playlist') && !isCustomizePage);
@@ -29,18 +27,7 @@
 	>
 		<a href="{base}/">make it pop</a>
 		<div class="actions">
-			{#if !isHomePage && !isAlbumPage && !isListening}
-				<button on:click={login}>connect</button>
-			{/if}
-			{#if isHomePage}
-				<a
-					class="icon-link"
-					href={browser ? `${base}${turntablePath}${sessionRecord ? '?return=1' : ''}` : undefined}
-					aria-label="Open turntable"
-				>
-					<ShelfIcon name="deck" />
-				</a>
-			{:else if isListening}
+			{#if isListening}
 				<a class="icon-link" href="{base}/" aria-label="Back to the record shelf">
 					<ShelfIcon name="return" />
 				</a>
@@ -49,7 +36,13 @@
 					<InlineSvg src="{base}/images/record.svg" />
 				</a>
 			{:else}
-				<Searchbar {isPlaylistPage} />
+				<a
+					class="icon-link"
+					href={browser ? `${base}${turntablePath}${sessionRecord ? '?return=1' : ''}` : undefined}
+					aria-label="Open turntable"
+				>
+					<ShelfIcon name="deck" />
+				</a>
 			{/if}
 		</div>
 	</nav>

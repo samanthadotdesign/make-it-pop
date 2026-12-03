@@ -14,7 +14,7 @@
 	let roomRecord;
 	let prefersVisualizer = true;
 
-	$: pathname = $page.url.pathname.slice(base.length);
+	$: pathname = $page.url.pathname.slice(base.length) || '/';
 	$: deckRecord = pathname.startsWith('/listen/')
 		? shelfRecords.find(({ id }) => id === $page.params.id)
 		: undefined;
