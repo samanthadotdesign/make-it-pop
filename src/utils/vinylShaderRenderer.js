@@ -280,6 +280,59 @@ function playheadTimeline({ kind, properties, playheadTimeline }) {
 	return { from, to: from + 2, durationMs: 2000, loopMode: 'boomerang' };
 }
 
+function easeInOut(progress) {
+	// Solve the x coordinate of CSS ease-in-out, cubic-bezier(0.42, 0, 0.58, 1).
+	let t = progress;
+	for (let step = 0; step < 4; step += 1) {
+		const inverse = 1 - t;
+		const x = 1.26 * inverse * inverse * t + 1.74 * inverse * t * t + t * t * t;
+		const slope = 1.26 * inverse * inverse + 0.96 * inverse * t + 1.26 * t * t;
+		t -= (x - progress) / slope;
+	}
+	return t * t * (3 - 2 * t);
+}
+
+function sampleLayerTrack(track, position, fallback) {
+	if (!track?.length) return fallback;
+	if (position <= track[0][0]) return track[0][1];
+	for (let i = 1; i < track.length; i += 1) {
+		const [end, to] = track[i];
+		if (position > end) continue;
+		const [start, from] = track[i - 1];
+		return from + (to - from) * easeInOut((position - start) / (end - start));
+	}
+	return track[track.length - 1][1];
+}
+
+export function drawVinylLayer(context, surface, time, treatment) {
+	const motion = treatment?.layerMotion;
+	if (!motion || !time) {
+		context.drawImage(surface, 0, 0);
+		return;
+	}
+
+	const { width, height } = surface;
+	const position = (time % motion.durationMs) / motion.durationMs;
+	const rotation = sampleLayerTrack(motion.rotation, position, 0);
+	const opacity = sampleLayerTrack(motion.opacity, position, 1);
+	context.save();
+	context.translate(width / 2, height / 2);
+	context.rotate((rotation * Math.PI) / 180);
+	context.drawImage(surface, -width / 2, -height / 2);
+	context.restore();
+
+	// The pressing is visible through the shader when the layer fades.
+	// Apply the same composite to the shelf canvas and the Three texture.
+	if (opacity < 1) {
+		context.save();
+		context.globalCompositeOperation = 'source-atop';
+		context.globalAlpha = 1 - opacity;
+		context.fillStyle = treatment.color;
+		context.fillRect(0, 0, width, height);
+		context.restore();
+	}
+}
+
 export function attachVinylShader(canvas, initialOptions) {
 	const context = canvas.getContext('2d');
 	if (!context) return {};
@@ -305,7 +358,7 @@ export function attachVinylShader(canvas, initialOptions) {
 		return (
 			options.animate &&
 			!reducedMotion.matches &&
-			renderer?.animated !== false &&
+			(renderer?.animated !== false || options.treatment?.layerMotion) &&
 			(options.kind !== 'water' || timeline.loopMode !== 'once' || elapsed < timeline.durationMs)
 		);
 	}
@@ -359,12 +412,13 @@ export function attachVinylShader(canvas, initialOptions) {
 		const height = Math.max(1, Math.round(canvasHeight * ratio));
 		if (canvas.width !== width) canvas.width = width;
 		if (canvas.height !== height) canvas.height = height;
+		const artworkTime = reducedMotion.matches ? 0 : elapsed;
 		let result;
 		try {
 			result = renderer.draw(
 				width,
 				height,
-				reducedMotion.matches ? 0 : elapsed,
+				artworkTime,
 				getProperties(motion?.properties ?? options.properties)
 			);
 		} catch (error) {
@@ -383,7 +437,7 @@ export function attachVinylShader(canvas, initialOptions) {
 			return;
 		}
 		context.clearRect(0, 0, width, height);
-		context.drawImage(renderer.surface, 0, 0);
+		drawVinylLayer(context, renderer.surface, artworkTime, options.treatment);
 		if (!ready) {
 			ready = true;
 			options.surface(canvas);

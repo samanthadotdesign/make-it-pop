@@ -3,6 +3,7 @@ export const figmaShaderModules = {
 	'moving-gradient': () => import('./moving-gradient.ts'),
 	'water-caustic': () => import('./water-caustic.ts'),
 	'riso-glow': () => import('./riso-glow.ts'),
+	'halo-echo': () => import('./halo-echo.ts'),
 	'split-tone': () => import('./split-tone.ts'),
 	'galaxy-loop': () => import('./galaxy-loop.ts'),
 	'galaxy-positioned': () => import('./galaxy-positioned.ts'),

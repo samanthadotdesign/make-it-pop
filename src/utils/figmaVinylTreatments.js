@@ -304,7 +304,48 @@ export const figmaVinylTreatments = {
 		]
 	},
 	// Half Awake
-	'to-chill-and-stay-awake': { kind: 'image', image: artwork('to-chill-and-stay-awake') },
+	'to-chill-and-stay-awake': {
+		kind: 'figma',
+		image: artwork('to-chill-and-stay-awake'),
+		layerMotion: {
+			durationMs: 2000,
+			opacity: [
+				[0, 1],
+				[0.42, 0.76],
+				[1, 1]
+			],
+			rotation: [
+				[0, 0],
+				[0.5, 7],
+				[1, 0]
+			]
+		},
+		fills: [
+			{
+				shader: 'halo-echo',
+				premultiplied: true,
+				properties: {
+					accentColor: { r: 1, g: 1, b: 1, a: 1 },
+					highlightColor: { r: 1, g: 1, b: 1, a: 1 },
+					baseColor: { r: 0, g: 0, b: 0, a: 1 },
+					backgroundColor: {
+						r: 0.012770405039191246,
+						g: 0.1179884597659111,
+						b: 0.166748046875,
+						a: 1
+					},
+					archHeight: 79,
+					density: 240,
+					speed: 50,
+					thickness: 206,
+					arcCount: 4,
+					pointerResponse: 20,
+					dotSize: 64,
+					arcGap: 15
+				}
+			}
+		]
+	},
 	// Heat Haze FM
 	'summer-aesthetics-2020': {
 		kind: 'figma',
