@@ -370,8 +370,8 @@ export const figmaVinylTreatments = {
 						x: 29.2557316,
 						y: 66.0069962
 					},
-					scale: 1.8,
-					playhead: 62.2199974,
+					scale: 3.51,
+					playhead: 46.1100006,
 					highlightColor: {
 						r: 0.9674497,
 						g: 0.9047674,
@@ -971,7 +971,56 @@ export const figmaVinylTreatments = {
 	'we-drove-all-night': {
 		kind: 'figma',
 		image: artwork('we-drove-all-night'),
-		fallbackMotion: 'shimmer'
+		fallbackMotion: 'flow',
+		fills: [
+			{
+				shader: 'moving-gradient',
+				premultiplied: true,
+				properties: {
+					intensity: 3.3,
+					gradient: {
+						stops: [
+							{
+								position: 0,
+								color: {
+									r: 0.945098,
+									g: 0.5019608,
+									b: 0.3372549,
+									a: 1
+								}
+							},
+							{
+								position: 0.48,
+								color: {
+									r: 0.6509804,
+									g: 0.6784314,
+									b: 0.5215687,
+									a: 1
+								}
+							},
+							{
+								position: 1,
+								color: {
+									r: 0.2078431,
+									g: 0.2117647,
+									b: 0.3215686,
+									a: 1
+								}
+							}
+						]
+					},
+					gradientBalance: 0,
+					material: 0,
+					morphSpeed: 3.74,
+					detail: 3,
+					twist: 0.64,
+					zoom: 54,
+					gradientMethod: 0,
+					warp: 0.64,
+					rotationSpeed: 12
+				}
+			}
+		]
 	},
 	// Velvet Static
 	'iamoneabe-lofi-selections': {

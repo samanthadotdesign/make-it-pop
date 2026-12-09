@@ -21,29 +21,22 @@ export const figmaLabelColors = {
 	'tad-lofi-compilation': '#bf8979',
 	'half-of-me': '#415345',
 	'bartmann-happy-trappy': '#151513',
-	'iamoneabe-lofi-selections': '#513d4f',
-	'neon-collapse-vol-1': '#b5b4a7'
+	'we-drove-all-night': '#f18056'
+};
+
+const clearGlass = {
+	radius: 0,
+	refraction: 0.67,
+	depth: 35,
+	lightAngle: -45,
+	lightIntensity: 0.8,
+	dispersion: 0.41,
+	splay: 0
 };
 
 export const figmaLabelGlass = {
-	'ehlers-cyberpunk-two': {
-		radius: 0,
-		refraction: 0.67,
-		depth: 35,
-		lightAngle: -45,
-		lightIntensity: 0.8,
-		dispersion: 0.41,
-		splay: 0
-	},
-	'beats-from-the-crypt': {
-		radius: 0,
-		refraction: 0.67,
-		depth: 35,
-		lightAngle: -45,
-		lightIntensity: 0.8,
-		dispersion: 0.41,
-		splay: 0
-	},
+	'ehlers-cyberpunk-two': clearGlass,
+	'beats-from-the-crypt': clearGlass,
 	'orphaned-media': {
 		radius: 4,
 		refraction: 0.8,
@@ -110,7 +103,10 @@ export const figmaLabelGlass = {
 		strokeColor: '#f5f1e9',
 		strokeOpacity: 0.2,
 		strokeWidth: 3
-	}
+	},
+	'the-flood': clearGlass,
+	'iamoneabe-lofi-selections': clearGlass,
+	'neon-collapse-vol-1': clearGlass
 };
 
 function labelTreatment(playlistId, options) {
@@ -195,39 +191,31 @@ export const figmaLabelTreatments = {
 		sheenStrength: 0.17,
 		fills: [
 			{
-				shader: 'silvery-chrome-animated',
+				shader: 'compact-disc',
 				premultiplied: true,
 				properties: {
-					contrast: 11,
-					softness: 95,
-					reflectionAngle: -80,
-					silverTint: {
-						r: 0.8,
-						g: 0.85,
-						b: 0.9,
+					reflectionStrength: 0,
+					reflectionAngle: 143,
+					reflectionWidth: 0.05,
+					silverBase: {
+						r: 0.76,
+						g: 0.79,
+						b: 0.82,
 						a: 1
-					}
-				}
-			},
-			{
-				shader: 'silvery-chrome',
-				premultiplied: true,
-				properties: {
-					contrast: 84,
-					softness: 24,
-					reflectionAngle: -32,
-					silverTint: {
-						r: 0.8,
-						g: 0.85,
-						b: 0.9,
-						a: 1
-					}
+					},
+					rainbowIntensity: 0.33,
+					hueShift: 0,
+					brightness: 1.13
 				},
 				motion: {
 					property: 'reflectionAngle',
 					amplitude: 36,
 					periodMs: 9300
-				},
+				}
+			},
+			{
+				kind: 'image',
+				image: figmaLabelArtwork('circuit-bloom-gradient-rim'),
 				mask: figmaLabelArtwork('label-rim-mask')
 			}
 		]
@@ -259,39 +247,6 @@ export const figmaLabelTreatments = {
 					amplitude: 45,
 					periodMs: 8900
 				}
-			}
-		]
-	}),
-	// Concrete Heat
-	'eldorado-beats-2019': labelTreatment('eldorado-beats-2019', {
-		fallbackMotion: 'stroke',
-		strokeWidth: 7.25,
-		sheenStrength: 0.3,
-		fills: [
-			{
-				kind: 'solid',
-				color: '#031624'
-			},
-			{
-				shader: 'silvery-chrome',
-				premultiplied: true,
-				properties: {
-					contrast: 84,
-					softness: 24,
-					reflectionAngle: -32,
-					silverTint: {
-						r: 0.8,
-						g: 0.85,
-						b: 0.9,
-						a: 1
-					}
-				},
-				motion: {
-					property: 'reflectionAngle',
-					amplitude: 36,
-					periodMs: 9300
-				},
-				mask: figmaLabelArtwork('label-rim-mask')
 			}
 		]
 	}),
@@ -389,36 +344,6 @@ export const figmaLabelTreatments = {
 		fallbackMotion: 'sheen',
 		sheenStrength: 0.16
 	}),
-	// Neon Undertow
-	'the-flood': labelTreatment('the-flood', {
-		fallbackMotion: 'sheen',
-		sheenStrength: 0.17,
-		fills: [
-			{
-				shader: 'compact-disc',
-				premultiplied: true,
-				properties: {
-					reflectionStrength: 0,
-					reflectionAngle: 32,
-					reflectionWidth: 0.05,
-					silverBase: {
-						r: 0.76,
-						g: 0.79,
-						b: 0.82,
-						a: 1
-					},
-					rainbowIntensity: 0.46,
-					hueShift: 198,
-					brightness: 1
-				},
-				motion: {
-					property: 'reflectionAngle',
-					amplitude: 50,
-					periodMs: 10100
-				}
-			}
-		]
-	}),
 	// Saltwater Daydreams
 	'public-domain-lo-fi-2': labelTreatment('public-domain-lo-fi-2', {
 		fallbackMotion: 'sheen',
@@ -449,38 +374,10 @@ export const figmaLabelTreatments = {
 			}
 		]
 	}),
-	// Sunday Overdrive
-	'zane-new-peach-radio': labelTreatment('zane-new-peach-radio', {
-		fallbackMotion: 'stroke',
-		strokeWidth: 7.25,
-		sheenStrength: 0.3,
-		fills: [
-			{
-				kind: 'solid',
-				color: '#ffffff'
-			},
-			{
-				shader: 'silvery-chrome-animated',
-				premultiplied: true,
-				properties: {
-					contrast: 0,
-					softness: 95,
-					reflectionAngle: -64,
-					silverTint: {
-						r: 1,
-						g: 0.126108,
-						b: 0.7890606,
-						a: 1
-					}
-				},
-				mask: figmaLabelArtwork('label-rim-mask')
-			}
-		]
-	}),
-	// Tail Lights
-	'we-drove-all-night': labelTreatment('we-drove-all-night', {
+	// Warm Windows · animate a highlight on the captured Holographic Flow fill.
+	'lofi-ftw': labelTreatment('lofi-ftw', {
 		fallbackMotion: 'sheen',
-		sheenStrength: 0.18
+		sheenStrength: 0.2
 	}),
 	// Weightless
 	'space-sleep-meditation': labelTreatment('space-sleep-meditation', {
