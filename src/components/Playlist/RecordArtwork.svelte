@@ -10,6 +10,9 @@
 	export let reducedMotion = false;
 	export let visible = null;
 	export let beveled = false;
+	export let live = true;
+	export let showPoster = false;
+	export let priority = false;
 	export let textureStrength = 'strong';
 
 	const dispatch = createEventDispatcher();
@@ -22,6 +25,11 @@
 	let labelShaderSurface;
 	let labelSurface;
 	$: pressingColor = record.treatment?.color ?? record.color ?? record.tint;
+	$: if (!live) {
+		bodySurface = undefined;
+		labelShaderSurface = undefined;
+		labelSurface = undefined;
+	}
 	$: labelImageReady = !!labelImage && record.labelArtwork === labelImage.getAttribute('src');
 	$: labelReady = !!labelSurface || labelImageReady;
 	$: glassUsesLabel = record.labelGlass?.source === 'label';
@@ -34,12 +42,13 @@
 	$: surfaceStrength =
 		(record.textureStrength ?? textureStrength) === 'strong' ? 'strong' : 'subtle';
 
-	function captureImage(image) {
+	function captureImage(image, enabled) {
 		function loaded() {
+			if (!enabled) return;
 			const size = Math.min(image.naturalWidth, image.naturalHeight);
 			if (!size) return;
 			const canvas = document.createElement('canvas');
-			canvas.width = canvas.height = Math.min(size, 1024);
+			canvas.width = canvas.height = Math.min(size, showPoster ? 320 : 1024);
 			const context = canvas.getContext('2d');
 			if (!context) return;
 			context.fillStyle = pressingColor ?? '#535350';
@@ -60,7 +69,13 @@
 
 		image.addEventListener('load', loaded);
 		if (image.complete) loaded();
-		return { destroy: () => image.removeEventListener('load', loaded) };
+		return {
+			update(next) {
+				enabled = next;
+				if (image.complete) loaded();
+			},
+			destroy: () => image.removeEventListener('load', loaded)
+		};
 	}
 
 	function publishBodySurface(canvas) {
@@ -192,22 +207,27 @@
 		<div class="rotor" class:spinning use:spinRecord={{ spinning, smoothSpin, reducedMotion }}>
 			{#if record.treatment}
 				<div class="artwork">
-					{#if record.treatment.kind === 'image'}
+					{#if record.treatment.kind === 'image' || (showPoster && record.treatment.image)}
 						<img
 							class="artwork-image"
+							class:shader-ready={live && bodySurface && record.treatment.kind !== 'image'}
 							src={record.treatment.image}
 							alt=""
 							draggable="false"
-							loading="lazy"
-							use:captureImage
+							loading={priority ? 'eager' : 'lazy'}
+							fetchpriority={priority ? 'high' : undefined}
+							decoding="async"
+							use:captureImage={live && record.treatment.kind === 'image'}
 						/>
-					{:else}
+					{/if}
+					{#if live && record.treatment.kind !== 'image'}
 						<VinylShader
 							kind={record.treatment.kind}
 							properties={record.treatment.properties}
 							treatment={record.treatment}
 							animate={!reducedMotion && record.treatment.animated !== false}
 							{visible}
+							maxRenderSize={showPoster ? 320 : null}
 							playheadTimeline={record.treatment.playheadTimeline ?? null}
 							on:surface={(event) => publishBodySurface(event.detail.canvas)}
 							on:frame={publishBodyFrame}
@@ -230,22 +250,23 @@
 							src={record.labelArtwork}
 							alt=""
 							draggable="false"
-							loading="lazy"
+							loading={priority ? 'eager' : 'lazy'}
+							decoding="async"
 							use:trackLabelArtwork
 						/>
 					{/key}
 				{/if}
-				{#if record.labelGlass?.image && record.labelGlass.image !== record.labelArtwork}
+				{#if live && record.labelGlass?.image && record.labelGlass.image !== record.labelArtwork}
 					{#key record.labelGlass.image}
 						<img src={record.labelGlass.image} alt="" hidden use:trackLabelArtwork={'glass'} />
 					{/key}
 				{/if}
-				{#if record.labelGlass?.mask}
+				{#if live && record.labelGlass?.mask}
 					{#key record.labelGlass.mask}
 						<img src={record.labelGlass.mask} alt="" hidden use:trackLabelArtwork={'mask'} />
 					{/key}
 				{/if}
-				{#if record.labelTreatment}
+				{#if live && record.labelTreatment}
 					<span
 						class="label-shader"
 						class:glass-sampling={glassCanvas && labelSurface === glassCanvas}
@@ -260,18 +281,26 @@
 						/>
 					</span>
 				{/if}
-				{#if record.labelGlass}
+				{#if live && record.labelGlass}
 					<canvas bind:this={glassCanvas} class="glass-label" aria-hidden="true" />
 				{/if}
 			</span>
 		</div>
 		<!-- The surface catches a fixed light while the artwork rotates beneath it. -->
-		<img
-			class="surface"
-			src="{surfaceRoot}/vinyl-surface-{surfaceStrength}.png"
-			alt=""
-			draggable="false"
-		/>
+		<picture class="surface">
+			<source
+				media="(max-width: 767px)"
+				type="image/webp"
+				srcset="{surfaceRoot}/vinyl-surface-{surfaceStrength}-mobile.webp"
+			/>
+			<img
+				src="{surfaceRoot}/vinyl-surface-{surfaceStrength}.png"
+				alt=""
+				draggable="false"
+				decoding="async"
+				loading="lazy"
+			/>
+		</picture>
 	</div>
 </div>
 
@@ -365,6 +394,10 @@
 		object-fit: cover;
 	}
 
+	.shader-ready {
+		visibility: hidden;
+	}
+
 	.surface,
 	.label {
 		position: absolute;
@@ -373,6 +406,12 @@
 
 	.surface {
 		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+
+	.surface img {
+		display: block;
 		width: 100%;
 		height: 100%;
 	}

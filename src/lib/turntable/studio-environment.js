@@ -3,8 +3,13 @@ import * as T from 'three';
 // Stage illumination is separate from the asset's materials and the reflection
 // map. The matte sweep and contact occlusion are opaque, so the acrylic can
 // refract them when Three builds its transmission buffer.
-export function createStudioStage(renderer, scene, modelRoot) {
-	const environment = createStudioEnvironment(renderer);
+export function createStudioStage(
+	renderer,
+	scene,
+	modelRoot,
+	{ reflectionSize = 512, shadowSize = 1024 } = {}
+) {
+	const environment = createStudioEnvironment(renderer, reflectionSize);
 	const feet = modelRoot.getObjectByName('IsolationFeet');
 	const plinth = modelRoot.getObjectByName('AcrylicChassis');
 	const scale = feet?.getWorldScale(new T.Vector3()).x ?? 1;
@@ -18,7 +23,7 @@ export function createStudioStage(renderer, scene, modelRoot) {
 	const key = new T.DirectionalLight(0xffffff, 0.67);
 	key.position.set(-3, 7, 4).multiplyScalar(scale);
 	key.castShadow = true;
-	key.shadow.mapSize.set(1024, 1024);
+	key.shadow.mapSize.set(shadowSize, shadowSize);
 	Object.assign(key.shadow.camera, {
 		left: -5 * scale,
 		right: 5 * scale,
@@ -166,7 +171,7 @@ export function createStudioStage(renderer, scene, modelRoot) {
 
 // Reflection studio with a neutral sweep and distinct softbox strips. Every
 // emitter is grayscale, so it cannot colour the acrylic or the metal.
-export function createStudioEnvironment(renderer) {
+export function createStudioEnvironment(renderer, resolution = 512) {
 	const studio = new T.Scene();
 	// Low-order spherical field: smooth, grayscale and seamless at box corners.
 	// Keep the coefficients synchronized through generate-studio-hdr.py's parser.
@@ -275,9 +280,8 @@ export function createStudioEnvironment(renderer) {
 	card([-7.5, 0, -1.8], [2.7, 7.5], 0.08);
 	card([7.5, 0.65, -5.5], [2.8, 6.9], 0.1);
 
-	// Capture once at 512 pixels per face to retain narrow highlights. Three's
-	// fromScene helper renders at 256 and applies any extra blur up front.
-	const cube = new T.WebGLCubeRenderTarget(512, {
+	// Capture once, retaining narrow highlights with a sharper cube on desktop.
+	const cube = new T.WebGLCubeRenderTarget(resolution, {
 		type: T.HalfFloatType,
 		colorSpace: T.LinearSRGBColorSpace
 	});

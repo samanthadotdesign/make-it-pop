@@ -1,26 +1,7 @@
 <script>
 	import { base } from '$app/paths';
 	import { createEventDispatcher, onMount } from 'svelte';
-	import {
-		CanvasTexture,
-		LinearFilter,
-		MathUtils,
-		MOUSE,
-		NeutralToneMapping,
-		PCFShadowMap,
-		PerspectiveCamera,
-		Raycaster,
-		Scene,
-		SRGBColorSpace,
-		TextureLoader,
-		TOUCH,
-		Vector2,
-		WebGLRenderer
-	} from 'three';
-	import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-	import { loadTurntable } from '$lib/turntable/load-model.js';
-	import { createAcrylicRenderPass } from '$lib/turntable/optical-preview.js';
-	import { createStudioStage } from '$lib/turntable/studio-environment.js';
+	import { fetchTurntableModel } from '$lib/turntable/fetch-model.js';
 
 	export let recordColor;
 	export let labelColor;
@@ -33,11 +14,13 @@
 	export let visible = true;
 
 	const dispatch = createEventDispatcher();
+	const desktopQuery = '(min-width: 768px)';
 	const restingPhases = new Set(['product', 'paused', 'playing', 'exchange']);
-	const raycaster = new Raycaster();
-	const pointer = new Vector2();
 	const fallbackMotion = { stylusLanded: true, sequenceComplete: true, exchangeReady: true };
 	let canvas;
+	let runtime;
+	let raycaster;
+	let pointer;
 	let model;
 	let camera;
 	let controls;
@@ -67,15 +50,15 @@
 
 		if (nextSource !== (recordTexture?.image ?? null)) {
 			recordTexture?.dispose();
-			recordTexture = nextSource ? new CanvasTexture(nextSource) : null;
+			recordTexture = nextSource ? new runtime.CanvasTexture(nextSource) : null;
 			recordFramePending = false;
 			if (recordTexture) {
 				// The model already projects the full round artwork through its planar glTF UVs.
 				recordTexture.flipY = false;
-				recordTexture.colorSpace = SRGBColorSpace;
+				recordTexture.colorSpace = runtime.SRGBColorSpace;
 				recordTexture.generateMipmaps = false;
-				recordTexture.minFilter = LinearFilter;
-				recordTexture.magFilter = LinearFilter;
+				recordTexture.minFilter = runtime.LinearFilter;
+				recordTexture.magFilter = runtime.LinearFilter;
 			}
 			vinyl.map = recordTexture;
 			vinyl.needsUpdate = true;
@@ -104,12 +87,12 @@
 			setLabelMap(label, null);
 
 			if (source) {
-				labelTexture = new CanvasTexture(source);
+				labelTexture = new runtime.CanvasTexture(source);
 				labelTexture.generateMipmaps = false;
-				labelTexture.minFilter = LinearFilter;
+				labelTexture.minFilter = runtime.LinearFilter;
 				setLabelMap(label, labelTexture);
 			} else if (artwork) {
-				const loader = new TextureLoader();
+				const loader = new runtime.TextureLoader();
 				const texture = loader.load(
 					artwork,
 					() => {
@@ -129,7 +112,7 @@
 			if (labelTexture) {
 				// The label's planar V axis is opposite the vinyl body's glTF V axis.
 				labelTexture.flipY = true;
-				labelTexture.colorSpace = SRGBColorSpace;
+				labelTexture.colorSpace = runtime.SRGBColorSpace;
 			}
 		}
 		label.color.set(label.map ? '#ffffff' : color ?? '#f0e6ce');
@@ -171,11 +154,11 @@
 	function updateBackdrop(stage) {
 		if (backdropSource !== (backdropTexture?.image ?? null)) {
 			backdropTexture?.dispose();
-			backdropTexture = backdropSource ? new CanvasTexture(backdropSource) : null;
+			backdropTexture = backdropSource ? new runtime.CanvasTexture(backdropSource) : null;
 			if (backdropTexture) {
-				backdropTexture.colorSpace = SRGBColorSpace;
+				backdropTexture.colorSpace = runtime.SRGBColorSpace;
 				backdropTexture.generateMipmaps = false;
-				backdropTexture.minFilter = LinearFilter;
+				backdropTexture.minFilter = runtime.LinearFilter;
 				backdropTexture.matrixAutoUpdate = false;
 			}
 			stage.setBackdrop(backdropTexture);
@@ -214,6 +197,11 @@
 		model?.playback.startPlayback();
 		redrawMotion();
 		if (unavailable) publishMotion(fallbackMotion);
+		else if (!ready && !window.matchMedia(desktopQuery).matches) {
+			// Start audio while the mobile model loads, retaining the queued assembly.
+			pendingCue = false;
+			dispatch('cue');
+		}
 	}
 
 	export function pause() {
@@ -315,12 +303,14 @@
 		let observer;
 		let viewportWidth;
 		let viewportHeight;
-		const desktopLayout = window.matchMedia('(min-width: 768px)');
+		const desktopLayout = window.matchMedia(desktopQuery);
 		const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const modelRequest = new AbortController();
 
 		function release() {
 			if (disposed) return;
 			disposed = true;
+			modelRequest.abort();
 			canvas?.removeEventListener('webglcontextlost', usePoster);
 			observer?.disconnect();
 			renderer?.setAnimationLoop(null);
@@ -345,15 +335,47 @@
 		}
 
 		async function open() {
+			const compact = !desktopLayout.matches;
+			// Fetch the model and engine together while the poster and playback controls are visible.
+			const modelBytes = fetchTurntableModel(`${base}/models/acrylic-turntable.glb`, {
+				preferCompressed: compact,
+				signal: modelRequest.signal
+			}).catch(() => null);
+			runtime = await import('$lib/turntable/runtime.js');
+			if (disposed) return;
+			const {
+				MathUtils,
+				MOUSE,
+				NeutralToneMapping,
+				OrbitControls,
+				PCFShadowMap,
+				PerspectiveCamera,
+				Raycaster,
+				Scene,
+				TOUCH,
+				Vector2,
+				WebGLRenderer,
+				createAcrylicRenderPass,
+				createStudioStage,
+				loadTurntable
+			} = runtime;
+			raycaster = new Raycaster();
+			pointer = new Vector2();
 			renderer = new WebGLRenderer({ canvas, antialias: true });
 			canvas.addEventListener('webglcontextlost', usePoster);
-			renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+			renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, compact ? 1.25 : 1.5));
 			renderer.toneMapping = NeutralToneMapping;
 			renderer.toneMappingExposure = 1.02;
 			renderer.shadowMap.enabled = true;
 			renderer.shadowMap.type = PCFShadowMap;
 
-			const loaded = await loadTurntable(`${base}/models/acrylic-turntable.glb`);
+			const bytes = await modelBytes;
+			if (disposed) return;
+			if (!bytes) {
+				usePoster();
+				return;
+			}
+			const loaded = await loadTurntable(bytes, { labelReliefSize: compact ? 512 : 1024 });
 			if (disposed) {
 				disposeModel(loaded.root);
 				return;
@@ -365,7 +387,10 @@
 
 			const scene = new Scene();
 			scene.add(model.root);
-			stage = createStudioStage(renderer, scene, model.root);
+			stage = createStudioStage(renderer, scene, model.root, {
+				reflectionSize: compact ? 256 : 512,
+				shadowSize: compact ? 512 : 1024
+			});
 			optics = createAcrylicRenderPass(renderer, model.root);
 
 			camera = new PerspectiveCamera(31, 1, 0.01, 8);
@@ -497,9 +522,14 @@
 </script>
 
 <div class="turntable stage" class:backdrop={backdropActive}>
-	{#if unavailable}
-		<img src="{base}/models/studio-hero.jpg" alt="Clear acrylic turntable with silver hardware" />
-	{:else if !ready}
+	<img
+		class:poster-obscured={ready}
+		src="{base}/models/studio-hero.jpg"
+		alt={unavailable ? 'Clear acrylic turntable with silver hardware' : ''}
+		decoding="async"
+		fetchpriority="high"
+	/>
+	{#if !ready && !unavailable}
 		<p class="loading" role="status">Loading turntable…</p>
 	{/if}
 	<canvas
@@ -552,11 +582,17 @@
 		object-fit: contain;
 	}
 
+	.poster-obscured {
+		visibility: hidden;
+		transition: visibility 0s linear 180ms;
+	}
+
 	.loading {
 		position: absolute;
 		inset: 0;
 		display: grid;
-		place-items: center;
+		place-items: end center;
+		padding-bottom: min(54px, 12%);
 		color: #414141;
 		font-size: 0.875rem;
 		opacity: 0;
@@ -592,7 +628,8 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		canvas {
+		canvas,
+		.poster-obscured {
 			transition: none;
 		}
 

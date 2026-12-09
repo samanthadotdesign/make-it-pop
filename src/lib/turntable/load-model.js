@@ -12,7 +12,7 @@ import {
 } from './playback-motion.js';
 
 // The preview renders the actual downloadable GLB, including its embedded maps.
-export async function loadTurntable(source, { displayScale } = {}) {
+export async function loadTurntable(source, { displayScale, labelReliefSize } = {}) {
 	const loader = new GLTFLoader();
 	const gltf =
 		source instanceof ArrayBuffer
@@ -67,7 +67,7 @@ export async function loadTurntable(source, { displayScale } = {}) {
 	label.material.polygonOffset = true;
 	label.material.polygonOffsetUnits = -4;
 	// Keep the embedded vinyl groove maps; give the paper label its own pressed rings.
-	label.material.bumpMap = createLabelRelief();
+	label.material.bumpMap = createLabelRelief(labelReliefSize);
 	label.material.bumpScale = 0.0045;
 	const ring = line && new T.Vector3(...line.userData.antiSkateLine.ring);
 	const yawAtRadius = trackTonearm(arm, stylus, spindle);

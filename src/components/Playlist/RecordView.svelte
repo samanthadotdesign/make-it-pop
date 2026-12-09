@@ -14,6 +14,7 @@
 
 	const listening = getContext(listeningSessionContext);
 	const shelfPerspective = 1200;
+	const mobileArtworkSettleMs = 150;
 	const backgroundColors = ['--sky', '--ground', '--glow', '--reflection'];
 
 	let scroller;
@@ -32,6 +33,10 @@
 	let suppressClick = false;
 	let shaderSurfaces = {};
 	let hoveredIndex;
+	let mobileLiveIndex;
+	let mobileArtworkTimer;
+	let mobileArtworkBefore = 3;
+	let mobileArtworkAfter = 4;
 
 	$: lastIndex = Math.max(0, items.length - 1);
 	$: scrollIndex = Math.max(0, Math.min(lastIndex, Math.round(position)));
@@ -45,6 +50,17 @@
 	$: palettes = items.map(shelfPalette);
 	$: backgroundStyle = shelfBackground(palettes, reducedMotion ? activeIndex : focusPosition);
 	$: if (restored && current) activeShelfRecord.set(current);
+	$: scheduleMobileArtwork(restored && !desktop && !reducedMotion ? activeIndex : undefined);
+	$: if (!desktop) shaderSurfaces = {};
+
+	function scheduleMobileArtwork(index) {
+		clearTimeout(mobileArtworkTimer);
+		mobileLiveIndex = undefined;
+		if (index === undefined) return;
+		// During a fast swipe, keep displaying artwork without starting GPU work for records
+		// that will have moved out of focus before their shaders are ready.
+		mobileArtworkTimer = setTimeout(() => (mobileLiveIndex = index), mobileArtworkSettleMs);
+	}
 
 	function shelfBackground(palettes, position) {
 		const offset = Math.max(0, Math.min(palettes.length - 1, position));
@@ -204,7 +220,8 @@
 			const index = Math.round(position);
 			desktop = desktopQuery.matches;
 			if (!desktop) hoveredIndex = undefined;
-			const { width, height } = row.firstElementChild?.getBoundingClientRect() ?? {};
+			const firstSlot = row.firstElementChild;
+			const { width, height, top } = firstSlot?.getBoundingClientRect() ?? {};
 			if (!width || !height) return;
 			pitch = Math.max(1, desktop ? width : height);
 
@@ -215,6 +232,13 @@
 				const endSteps = Math.min(lastIndex, Math.ceil((2 * reduction) / pitch));
 				endStart = lastIndex - endSteps;
 				endPitch = endSteps ? (maxScroll - endStart * pitch) / endSteps : pitch;
+			} else {
+				const axis = top - scroller.getBoundingClientRect().top + scroller.scrollTop + height / 2;
+				// The outer records are tilted 70° and take up less height than the focused disc.
+				// Always include the near neighbors, plus enough art for a tall screen's exposed slots.
+				const edge = firstSlot.firstElementChild.offsetHeight / 4;
+				mobileArtworkBefore = Math.max(2, Math.ceil((axis + edge) / pitch));
+				mobileArtworkAfter = Math.max(2, Math.ceil((scroller.clientHeight - axis + edge) / pitch));
 			}
 
 			await tick();
@@ -238,6 +262,7 @@
 			motionQuery.removeEventListener('change', syncMotionPreference);
 			scroller.removeEventListener('wheel', handleWheel);
 			clearTimeout(wheelTimer);
+			clearTimeout(mobileArtworkTimer);
 		};
 	});
 </script>
@@ -294,14 +319,21 @@
 						on:focus={() => focusRecord(index)}
 						on:click={(event) => recordClick(event, record)}
 					>
-						<RecordArtwork
-							{record}
-							spinning={index === activeIndex}
-							smoothSpin={desktop}
-							{reducedMotion}
-							beveled
-							on:surface={(event) => (shaderSurfaces[record.id] = event.detail.canvas)}
-						/>
+						{#if desktop || (index >= scrollIndex - mobileArtworkBefore && index <= scrollIndex + mobileArtworkAfter)}
+							<RecordArtwork
+								{record}
+								spinning={index === activeIndex}
+								smoothSpin={desktop}
+								{reducedMotion}
+								live={desktop || index === mobileLiveIndex}
+								showPoster={!desktop}
+								priority={!desktop && index === activeIndex}
+								beveled
+								on:surface={(event) => {
+									if (desktop) shaderSurfaces[record.id] = event.detail.canvas;
+								}}
+							/>
+						{/if}
 					</a>
 				</li>
 			{/each}

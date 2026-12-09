@@ -1,4 +1,5 @@
 <script>
+	import { onMount } from 'svelte';
 	import { getListeningEnergy } from '@utils/listeningAudio.js';
 	import VinylShader from './VinylShader.svelte';
 
@@ -7,11 +8,20 @@
 	export let animate;
 
 	let pulse = 0;
+	let renderSize = 800;
 	const waterMotion = { from: 0, to: 6, durationMs: 4500, loopMode: 'boomerang' };
 
 	$: ({ kind, properties } = treatment);
 	$: palette = lightenPalette(kind, properties);
 	$: fallbackGradient = initialGradient(kind, palette);
+
+	onMount(() => {
+		const compact = window.matchMedia('(max-width: 767px)');
+		const resize = () => (renderSize = compact.matches ? 448 : 800);
+		resize();
+		compact.addEventListener('change', resize);
+		return () => compact.removeEventListener('change', resize);
+	});
 
 	function tint(color, amount) {
 		return {
@@ -94,7 +104,7 @@
 		{animate}
 		visible={true}
 		playheadTimeline={kind === 'water' ? waterMotion : null}
-		maxRenderSize={800}
+		maxRenderSize={renderSize}
 		{sampleMotion}
 		on:surface
 		on:frame
