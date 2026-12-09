@@ -11,6 +11,7 @@ export const figmaLabelColors = {
 	'dancing-in-the-closet': '#c181c6',
 	'waves-of-nostalgia-2': '#93d07b',
 	'ehlers-cyberpunk-one': '#172a47',
+	'to-chill-and-stay-awake': '#223842',
 	'after-dark': '#d9d6d1',
 	'bartmann-making-soundtracks': '#f2d74a',
 	bassic: '#51312f',
