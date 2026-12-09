@@ -12,6 +12,7 @@
 		Raycaster,
 		Scene,
 		SRGBColorSpace,
+		TextureLoader,
 		TOUCH,
 		Vector2,
 		WebGLRenderer
@@ -23,6 +24,8 @@
 
 	export let recordColor;
 	export let labelColor;
+	export let labelArtwork = null;
+	export let labelSource = null;
 	export let recordSource = null;
 	export let backdropSource = null;
 	export let backdropActive = false;
@@ -40,6 +43,10 @@
 	let controls;
 	let press;
 	let recordTexture;
+	let recordFramePending = false;
+	let labelTexture;
+	let labelTextureKey;
+	let labelFramePending = false;
 	let backdropTexture;
 	let backdropFramePending = false;
 	let ready = false;
@@ -50,16 +57,18 @@
 	let needsDraw = true;
 	let finishMotion = false;
 
-	$: if (model) applyRecordDesign(model, recordSource, recordColor, labelColor);
+	$: if (model) applyRecordDesign(model, recordSource, recordColor);
+	$: if (model) applyLabelDesign(model, labelSource, labelArtwork, labelColor);
 	$: if (visible) needsDraw = true;
 
-	function applyRecordDesign(deck, source, color, label) {
+	function applyRecordDesign(deck, source, color) {
 		const vinyl = deck.parts.VinylDisc.material;
 		const nextSource = source?.width && source?.height ? source : null;
 
 		if (nextSource !== (recordTexture?.image ?? null)) {
 			recordTexture?.dispose();
 			recordTexture = nextSource ? new CanvasTexture(nextSource) : null;
+			recordFramePending = false;
 			if (recordTexture) {
 				// The model already projects the full round artwork through its planar glTF UVs.
 				recordTexture.flipY = false;
@@ -73,7 +82,57 @@
 		}
 
 		vinyl.color.set(recordTexture ? '#ffffff' : color ?? '#535350');
-		deck.materials.label.color.set(label ?? '#f0e6ce');
+		needsDraw = true;
+	}
+
+	function setLabelMap(label, texture) {
+		label.map = texture;
+		label.transparent = !!texture;
+		label.depthWrite = !texture;
+		label.needsUpdate = true;
+		needsDraw = true;
+	}
+
+	function applyLabelDesign(deck, source, artwork, color) {
+		const label = deck.materials.label;
+		const key = source ?? artwork;
+		if (key !== labelTextureKey) {
+			labelTextureKey = key;
+			labelTexture?.dispose();
+			labelTexture = undefined;
+			labelFramePending = false;
+			setLabelMap(label, null);
+
+			if (source) {
+				labelTexture = new CanvasTexture(source);
+				labelTexture.generateMipmaps = false;
+				labelTexture.minFilter = LinearFilter;
+				setLabelMap(label, labelTexture);
+			} else if (artwork) {
+				const loader = new TextureLoader();
+				const texture = loader.load(
+					artwork,
+					() => {
+						if (labelTexture !== texture || model !== deck) return;
+						label.color.set('#ffffff');
+						setLabelMap(label, texture);
+					},
+					undefined,
+					() => {
+						if (labelTexture !== texture) return;
+						labelTexture.dispose();
+						labelTexture = undefined;
+					}
+				);
+				labelTexture = texture;
+			}
+			if (labelTexture) {
+				// The label's planar V axis is opposite the vinyl body's glTF V axis.
+				labelTexture.flipY = true;
+				labelTexture.colorSpace = SRGBColorSpace;
+			}
+		}
+		label.color.set(label.map ? '#ffffff' : color ?? '#f0e6ce');
 		needsDraw = true;
 	}
 
@@ -99,6 +158,14 @@
 
 	export function refreshBackdrop() {
 		backdropFramePending = true;
+	}
+
+	export function refreshRecordArtwork(source) {
+		if (source === recordTexture?.image) recordFramePending = true;
+	}
+
+	export function refreshLabelArtwork(source) {
+		if (source === labelTexture?.image) labelFramePending = true;
 	}
 
 	function updateBackdrop(stage) {
@@ -261,6 +328,8 @@
 			optics?.dispose();
 			stage?.dispose();
 			backdropTexture?.dispose();
+			if (labelTexture !== model?.materials.label.map) labelTexture?.dispose();
+			labelTexture = undefined;
 			if (model) disposeModel(model.root);
 			renderer?.dispose();
 			model = undefined;
@@ -291,7 +360,8 @@
 			}
 
 			model = loaded;
-			applyRecordDesign(model, recordSource, recordColor, labelColor);
+			applyRecordDesign(model, recordSource, recordColor);
+			applyLabelDesign(model, labelSource, labelArtwork, labelColor);
 
 			const scene = new Scene();
 			scene.add(model.root);
@@ -356,7 +426,7 @@
 				const coverMoving = Math.abs(motion.cover - previousCover) > 0.0001;
 				const recordVisible = motion.showRecord;
 				const liveArtwork =
-					!reduceMotion && recordTexture && recordVisible && now - textureTime >= 80;
+					(recordFramePending || labelFramePending) && recordVisible && now - textureTime >= 80;
 				const lift = (motion.explosion - previousExplosion) * 0.035;
 				// Move the framing with the exploded deck without overwriting a user's pan.
 				controls.target.y += lift;
@@ -399,7 +469,10 @@
 					}
 
 					if (liveArtwork) {
-						recordTexture.needsUpdate = true;
+						if (recordFramePending) recordTexture.needsUpdate = true;
+						if (labelFramePending) labelTexture.needsUpdate = true;
+						recordFramePending = false;
+						labelFramePending = false;
 						textureTime = now;
 					}
 					optics.render(scene, camera, motion.explosion);

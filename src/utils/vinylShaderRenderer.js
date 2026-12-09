@@ -1,4 +1,6 @@
 import { vertexShader, vinylShaders } from './vinylShaderSources.js';
+import { createVinylShaderComposition } from './vinylShaderComposition.js';
+import { createVinylShaderFallback } from './vinylShaderFallback.js';
 
 const figmaShaders = {
 	galaxy: () => import('./vinylShaders/galaxy.ts'),
@@ -303,6 +305,7 @@ export function attachVinylShader(canvas, initialOptions) {
 		return (
 			options.animate &&
 			!reducedMotion.matches &&
+			renderer?.animated !== false &&
 			(options.kind !== 'water' || timeline.loopMode !== 'once' || elapsed < timeline.durationMs)
 		);
 	}
@@ -356,16 +359,27 @@ export function attachVinylShader(canvas, initialOptions) {
 		const height = Math.max(1, Math.round(canvasHeight * ratio));
 		if (canvas.width !== width) canvas.width = width;
 		if (canvas.height !== height) canvas.height = height;
-		if (
-			renderer.draw(
+		let result;
+		try {
+			result = renderer.draw(
 				width,
 				height,
 				reducedMotion.matches ? 0 : elapsed,
 				getProperties(motion?.properties ?? options.properties)
-			) === false
-		) {
-			setRenderer(null);
-			invalidate();
+			);
+		} catch (error) {
+			if (options.kind !== 'figma') throw error;
+			result = false;
+		}
+		if (result === false) {
+			if (options.kind === 'figma') {
+				renderer.destroy?.();
+				renderer = null;
+				initialize(true);
+			} else {
+				setRenderer(null);
+				invalidate();
+			}
 			return;
 		}
 		context.clearRect(0, 0, width, height);
@@ -384,8 +398,30 @@ export function attachVinylShader(canvas, initialOptions) {
 		canvas.dataset.shaderRenderer = renderer.name;
 	}
 
-	async function initialize() {
-		const { kind, properties, maxRenderSize } = options;
+	async function initialize(fallbackOnly = false) {
+		const { kind, properties, maxRenderSize, treatment } = options;
+		if (kind === 'figma') {
+			const version = ++initialization;
+			initializing = true;
+			let backend;
+			if (!fallbackOnly && treatment.fills?.length) {
+				try {
+					const device = await getDevice();
+					if (device) backend = await createVinylShaderComposition(device, treatment);
+				} catch {
+					// Keep the Figma artwork visible on devices that cannot run its shader.
+				}
+			}
+			backend ??= await createVinylShaderFallback(treatment);
+			if (disposed || version !== initialization) {
+				backend.destroy?.();
+				return;
+			}
+			initializing = false;
+			setRenderer(backend);
+			invalidate();
+			return;
+		}
 		if (!figmaShaders[kind]) return;
 		const version = ++initialization;
 		initializing = true;
@@ -418,15 +454,18 @@ export function attachVinylShader(canvas, initialOptions) {
 
 	return {
 		update(next) {
-			const changedKind = options.kind !== next.kind;
+			const changedArtwork =
+				options.kind !== next.kind ||
+				(next.kind === 'figma' && options.treatment !== next.treatment);
 			if (options.visible !== next.visible || options.animate !== next.animate) previousTime = null;
 			options = next;
 			timeline = playheadTimeline(options);
-			if (changedKind) {
+			if (changedArtwork) {
 				initialization += 1;
 				initializing = false;
 				cancelAnimationFrame(frame);
 				frame = 0;
+				renderer?.destroy?.();
 				renderer = null;
 				ready = false;
 				elapsed = 0;
@@ -436,6 +475,7 @@ export function attachVinylShader(canvas, initialOptions) {
 		},
 		destroy() {
 			disposed = true;
+			renderer?.destroy?.();
 			cancelAnimationFrame(frame);
 			reducedMotion.removeEventListener('change', motionChanged);
 			document.removeEventListener('visibilitychange', motionChanged);

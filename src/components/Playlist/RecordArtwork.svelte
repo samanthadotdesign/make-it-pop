@@ -1,5 +1,7 @@
 <script>
 	import { base } from '$app/paths';
+	import { createEventDispatcher } from 'svelte';
+	import { drawVinylGlassLabel } from '../../utils/vinylGlassLabel.js';
 	import VinylShader from './VinylShader.svelte';
 
 	export let record;
@@ -8,11 +10,116 @@
 	export let reducedMotion = false;
 	export let visible = null;
 	export let beveled = false;
-	export let textureStrength = 'subtle';
+	export let textureStrength = 'strong';
 
-	const waterMotion = { from: 0, to: 2, durationMs: 2000, loopMode: 'loop' };
+	const dispatch = createEventDispatcher();
 	const surfaceRoot = `${base}/images/vinyl-surface`;
-	$: surfaceStrength = (record.textureStrength ?? textureStrength) === 'strong' ? 'strong' : 'subtle';
+	let labelImage;
+	let glassImage;
+	let glassMask;
+	let bodySurface;
+	let glassCanvas;
+	let labelShaderSurface;
+	let labelSurface;
+	$: pressingColor = record.treatment?.color ?? record.color ?? record.tint;
+	$: labelImageReady = !!labelImage && record.labelArtwork === labelImage.getAttribute('src');
+	$: labelReady = !!labelSurface || labelImageReady;
+	$: glassUsesLabel = record.labelGlass?.source === 'label';
+	$: glassSource = glassUsesLabel
+		? labelShaderSurface ?? glassImage ?? (record.labelTreatment ? undefined : labelImage)
+		: bodySurface;
+	$: if (glassCanvas && glassSource && record.labelGlass) {
+		drawGlassLabel(glassCanvas, glassSource, record.labelGlass, glassMask);
+	}
+	$: surfaceStrength =
+		(record.textureStrength ?? textureStrength) === 'strong' ? 'strong' : 'subtle';
+
+	function captureImage(image) {
+		function loaded() {
+			const size = Math.min(image.naturalWidth, image.naturalHeight);
+			if (!size) return;
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = Math.min(size, 1024);
+			const context = canvas.getContext('2d');
+			if (!context) return;
+			context.fillStyle = pressingColor ?? '#535350';
+			context.fillRect(0, 0, canvas.width, canvas.height);
+			context.drawImage(
+				image,
+				(image.naturalWidth - size) / 2,
+				(image.naturalHeight - size) / 2,
+				size,
+				size,
+				0,
+				0,
+				canvas.width,
+				canvas.height
+			);
+			publishBodySurface(canvas);
+		}
+
+		image.addEventListener('load', loaded);
+		if (image.complete) loaded();
+		return { destroy: () => image.removeEventListener('load', loaded) };
+	}
+
+	function publishBodySurface(canvas) {
+		bodySurface = canvas;
+		dispatch('surface', { canvas });
+	}
+
+	function publishBodyFrame(event) {
+		if (glassCanvas && !glassUsesLabel && record.labelGlass && labelSurface) {
+			drawGlassLabel(glassCanvas, event.detail.canvas, record.labelGlass, glassMask);
+		}
+		dispatch('frame', event.detail);
+	}
+
+	function drawGlassLabel(canvas, source, settings, mask) {
+		if ((settings.mask && !mask) || !drawVinylGlassLabel(canvas, source, settings, mask))
+			return false;
+		publishLabelFrame(canvas);
+		return true;
+	}
+
+	function publishLabelShaderFrame(canvas) {
+		labelShaderSurface = canvas;
+		if (
+			glassCanvas &&
+			glassUsesLabel &&
+			drawGlassLabel(glassCanvas, canvas, record.labelGlass, glassMask)
+		) {
+			return;
+		}
+		if (!glassCanvas || labelSurface !== glassCanvas) publishLabelFrame(canvas);
+	}
+
+	function publishLabelFrame(canvas) {
+		if (canvas !== labelSurface) {
+			labelSurface = canvas;
+			dispatch('labelsurface', { canvas });
+		}
+		dispatch('labelframe', { canvas });
+	}
+
+	function trackLabelArtwork(image, source = 'label') {
+		const loaded = () => {
+			if (!image.naturalWidth) return;
+			if (source === 'mask') glassMask = image;
+			else if (source === 'glass') glassImage = image;
+			else labelImage = image;
+		};
+		image.addEventListener('load', loaded);
+		if (image.complete) loaded();
+		return {
+			destroy() {
+				image.removeEventListener('load', loaded);
+				if (glassMask === image) glassMask = undefined;
+				if (glassImage === image) glassImage = undefined;
+				if (labelImage === image) labelImage = undefined;
+			}
+		};
+	}
 
 	function spinRecord(node, initialOptions) {
 		let rotation;
@@ -74,12 +181,7 @@
 	}
 </script>
 
-<div
-	class="record"
-	class:beveled
-	aria-hidden="true"
-	style:--pressing={record.treatment?.color ?? record.color ?? record.tint}
->
+<div class="record" class:beveled aria-hidden="true" style:--pressing={pressingColor}>
 	{#if beveled}
 		<span class="rim">
 			<span class="rim-side" />
@@ -89,21 +191,79 @@
 	<div class="face">
 		<div class="rotor" class:spinning use:spinRecord={{ spinning, smoothSpin, reducedMotion }}>
 			{#if record.treatment}
-				<div class="shader">
-					<VinylShader
-						kind={record.treatment.kind}
-						properties={record.treatment.properties}
-						{visible}
-						playheadTimeline={record.treatment.kind === 'water' ? waterMotion : null}
-						on:surface
-					/>
+				<div class="artwork">
+					{#if record.treatment.kind === 'image'}
+						<img
+							class="artwork-image"
+							src={record.treatment.image}
+							alt=""
+							draggable="false"
+							loading="lazy"
+							use:captureImage
+						/>
+					{:else}
+						<VinylShader
+							kind={record.treatment.kind}
+							properties={record.treatment.properties}
+							treatment={record.treatment}
+							animate={!reducedMotion && record.treatment.animated !== false}
+							{visible}
+							playheadTimeline={record.treatment.playheadTimeline ?? null}
+							on:surface={(event) => publishBodySurface(event.detail.canvas)}
+							on:frame={publishBodyFrame}
+						/>
+					{/if}
 				</div>
-				<span class="label" style:background-color={record.labelColor} />
 			{:else}
-				<div class="pressing">
-					<span class="label plain-label" />
-				</div>
+				<div class="pressing" />
 			{/if}
+			<span
+				class="label"
+				class:plain-label={!record.treatment && !labelReady}
+				style:background-color={labelReady ? undefined : record.labelColor}
+			>
+				{#if record.labelArtwork}
+					{#key record.labelArtwork}
+						<img
+							class="label-image"
+							class:label-ready={labelImageReady && !labelSurface}
+							src={record.labelArtwork}
+							alt=""
+							draggable="false"
+							loading="lazy"
+							use:trackLabelArtwork
+						/>
+					{/key}
+				{/if}
+				{#if record.labelGlass?.image && record.labelGlass.image !== record.labelArtwork}
+					{#key record.labelGlass.image}
+						<img src={record.labelGlass.image} alt="" hidden use:trackLabelArtwork={'glass'} />
+					{/key}
+				{/if}
+				{#if record.labelGlass?.mask}
+					{#key record.labelGlass.mask}
+						<img src={record.labelGlass.mask} alt="" hidden use:trackLabelArtwork={'mask'} />
+					{/key}
+				{/if}
+				{#if record.labelTreatment}
+					<span
+						class="label-shader"
+						class:glass-sampling={glassCanvas && labelSurface === glassCanvas}
+					>
+						<VinylShader
+							kind={record.labelTreatment.kind}
+							treatment={record.labelTreatment}
+							animate={!reducedMotion && record.labelTreatment.animated !== false}
+							{visible}
+							maxRenderSize={192}
+							on:frame={(event) => publishLabelShaderFrame(event.detail.canvas)}
+						/>
+					</span>
+				{/if}
+				{#if record.labelGlass}
+					<canvas bind:this={glassCanvas} class="glass-label" aria-hidden="true" />
+				{/if}
+			</span>
 		</div>
 		<!-- The surface catches a fixed light while the artwork rotates beneath it. -->
 		<img
@@ -120,7 +280,7 @@
 	.face,
 	.rotor,
 	.pressing,
-	.shader,
+	.artwork,
 	.rim {
 		position: absolute;
 		inset: 0;
@@ -148,12 +308,15 @@
 		content: '';
 		position: absolute;
 		inset: 0;
-		mask: radial-gradient(
+		/* Only the outer edge should be opaque behind the face at steep angles. */
+		--rim-mask: radial-gradient(
 			circle closest-side,
-			transparent 2.3%,
-			#000 2.5% 99.65%,
+			transparent 95%,
+			#000 96% 99.65%,
 			transparent 100%
 		);
+		-webkit-mask-image: var(--rim-mask);
+		mask-image: var(--rim-mask);
 	}
 
 	.rim::before {
@@ -172,13 +335,15 @@
 	}
 
 	.face {
-		/* The rim and spindle hole share a fixed center with the rotating artwork. */
-		mask: radial-gradient(
+		/* The 0.072-unit spindle opening is 2.4% of the model's record diameter. */
+		--face-mask: radial-gradient(
 			circle closest-side,
-			transparent 2.2%,
-			#000 2.45% 99.6%,
+			transparent 2.3%,
+			#000 2.5% 99.6%,
 			transparent 100%
 		);
+		-webkit-mask-image: var(--face-mask);
+		mask-image: var(--face-mask);
 	}
 
 	.rotor {
@@ -189,8 +354,15 @@
 		will-change: transform;
 	}
 
-	.shader {
+	.artwork {
 		background-color: var(--pressing);
+	}
+
+	.artwork-image {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 
 	.surface,
@@ -208,6 +380,31 @@
 	.label {
 		inset: 33.34%;
 		border-radius: 50%;
+		overflow: hidden;
+	}
+
+	.label-image {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		visibility: hidden;
+	}
+
+	.label-ready {
+		visibility: visible;
+	}
+
+	.label-shader,
+	.glass-label {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+
+	.glass-sampling {
+		visibility: hidden;
 	}
 
 	.pressing {

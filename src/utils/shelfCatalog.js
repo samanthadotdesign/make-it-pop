@@ -1,4 +1,11 @@
 import { writable } from 'svelte/store';
+import {
+	figmaLabelArtwork,
+	figmaLabelColors,
+	figmaLabelGlass,
+	figmaLabelTreatments
+} from './figmaVinylLabels.js';
+import { figmaVinylTreatments } from './figmaVinylTreatments.js';
 import { recordAlbums } from './recordAlbums.js';
 import { vinylLabelPalettes } from './vinylLabelPalettes.js';
 import { vinylTreatments } from './vinylTreatments.js';
@@ -15,11 +22,23 @@ function labelColorFor(id) {
 }
 
 export function recordOnShelf(record) {
-	const treatment = vinylTreatments[record.id];
+	const backdrop = vinylTreatments[record.id];
+	const artwork = figmaVinylTreatments[record.id];
+	const treatment = artwork
+		? {
+				color: backdrop?.color ?? record.color ?? '#a49bab',
+				swatches: backdrop?.swatches,
+				...artwork,
+				backdrop
+		  }
+		: backdrop;
 	return {
 		...record,
 		treatment,
-		labelColor: labelColorFor(record.id),
+		labelColor: figmaLabelColors[record.id] ?? labelColorFor(record.id),
+		labelArtwork: figmaLabelArtwork(record.id),
+		labelGlass: figmaLabelGlass[record.id],
+		labelTreatment: figmaLabelTreatments[record.id],
 		tint: treatment?.color ?? record.color ?? '#a49bab',
 		path: Array.isArray(record.tracks) ? `/listen/${record.id}` : `/playlist/${record.id}`
 	};

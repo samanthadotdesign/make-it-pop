@@ -30,6 +30,8 @@
 	let audio;
 	let recordSource = null;
 	let previewSource = null;
+	let labelSource = null;
+	let previewLabelSource = null;
 	let backdropSource = null;
 	let trackIndex = record.tracks.findIndex(({ src }) => src);
 	let playing = false;
@@ -48,6 +50,7 @@
 	let detailsButton;
 	let playbackProgress = 0;
 	let status = '';
+	let reducedMotion = false;
 
 	$: if (audio) {
 		const key = visible ? `${initialRecord.id}:${autoplay}:${returnToSession}` : null;
@@ -68,7 +71,11 @@
 	$: nowPlaying = started
 		? { record, track, status, canPause: !!canPause, canToggle, togglePlayback }
 		: null;
-	$: hasVisualizer = visible && !!displayedRecord.treatment;
+	$: backdropTreatment = displayedRecord.treatment?.backdrop ?? displayedRecord.treatment;
+	$: hasVisualizer =
+		visible &&
+		!!backdropTreatment &&
+		['moving', 'galaxy', 'water'].includes(backdropTreatment.kind);
 	$: visualizerActive = hasVisualizer && prefersVisualizer;
 	$: if (!visualizerActive) backdropSource = null;
 
@@ -188,13 +195,17 @@
 	function selectRecord(next, index = next.tracks.findIndex(({ src }) => src)) {
 		playbackProgress = 0;
 		recordSource = null;
+		labelSource = null;
 		record = next;
 		trackIndex = index;
 		if (visible && !preview) activeShelfRecord.set(next);
 	}
 
 	function openPreview(next) {
-		if (preview?.record.id !== next.id) previewSource = null;
+		if (preview?.record.id !== next.id) {
+			previewSource = null;
+			previewLabelSource = null;
+		}
 		preview = {
 			record: next,
 			trackIndex: next.tracks.findIndex(({ src }) => src),
@@ -209,6 +220,7 @@
 		infoOpen = preview.previousInfoOpen;
 		preview = null;
 		previewSource = null;
+		previewLabelSource = null;
 	}
 
 	function openRecord(next, playOnArrival, returning) {
@@ -247,6 +259,7 @@
 		infoOpen = preview?.record.id === next.id && infoOpen;
 		preview = null;
 		previewSource = null;
+		previewLabelSource = null;
 		status = '';
 		selectRecord(next, index);
 		deckVersion += 1;
@@ -293,6 +306,7 @@
 		if (preview?.record.id === swap.record.id) {
 			preview = null;
 			previewSource = null;
+			previewLabelSource = null;
 		}
 		// The old pressing is out of frame. Let the new artwork reach the deck before it inserts.
 		await tick();
@@ -331,6 +345,10 @@
 	onMount(() => {
 		audio = getListeningAudio();
 		activeShelfRecord.set(record);
+		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const syncMotionPreference = () => (reducedMotion = motionQuery.matches);
+		syncMotionPreference();
+		motionQuery.addEventListener('change', syncMotionPreference);
 		const progressEvents = ['timeupdate', 'durationchange', 'loadedmetadata', 'emptied'];
 		progressEvents.forEach((event) => audio.addEventListener(event, updateProgress));
 		audio.addEventListener('ended', onEnded);
@@ -338,6 +356,7 @@
 		return () => {
 			cancelPlayback();
 			exchange = null;
+			motionQuery.removeEventListener('change', syncMotionPreference);
 			audio.removeEventListener('ended', onEnded);
 			audio.removeEventListener('error', onAudioError);
 			progressEvents.forEach((event) => audio.removeEventListener(event, updateProgress));
@@ -365,9 +384,9 @@
 	{#if visualizerActive}
 		<div class="visualizer-background" aria-hidden="true">
 			<ListeningBackdrop
-				treatment={displayedRecord.treatment}
+				treatment={backdropTreatment}
 				playing={playing && !preview}
-				animate={!started || !!preview || cueing || playing}
+				animate={!reducedMotion && (!started || !!preview || cueing || playing)}
 				on:surface={(event) => (backdropSource = event.detail.canvas)}
 				on:frame={() => (preview ? previewDeck : deck)?.refreshBackdrop()}
 			/>
@@ -378,8 +397,12 @@
 			<div class="texture" aria-hidden="true">
 				<RecordArtwork
 					{record}
+					{reducedMotion}
 					visible={visible && !preview}
 					on:surface={(event) => (recordSource = event.detail.canvas)}
+					on:frame={(event) => deck?.refreshRecordArtwork(event.detail.canvas)}
+					on:labelsurface={(event) => (labelSource = event.detail.canvas)}
+					on:labelframe={(event) => deck?.refreshLabelArtwork(event.detail.canvas)}
 				/>
 			</div>
 		{/key}
@@ -389,8 +412,12 @@
 			<div class="texture" aria-hidden="true">
 				<RecordArtwork
 					record={preview.record}
+					{reducedMotion}
 					{visible}
 					on:surface={(event) => (previewSource = event.detail.canvas)}
+					on:frame={(event) => previewDeck?.refreshRecordArtwork(event.detail.canvas)}
+					on:labelsurface={(event) => (previewLabelSource = event.detail.canvas)}
+					on:labelframe={(event) => previewDeck?.refreshLabelArtwork(event.detail.canvas)}
 				/>
 			</div>
 		{/key}
@@ -404,6 +431,8 @@
 						bind:this={deck}
 						recordColor={record.treatment?.color ?? record.color}
 						labelColor={record.labelColor}
+						labelArtwork={record.labelArtwork}
+						{labelSource}
 						{recordSource}
 						backdropSource={preview ? null : backdropSource}
 						backdropActive={visualizerActive && !preview}
@@ -421,6 +450,8 @@
 						bind:this={previewDeck}
 						recordColor={preview.record.treatment?.color ?? preview.record.color}
 						labelColor={preview.record.labelColor}
+						labelArtwork={preview.record.labelArtwork}
+						labelSource={previewLabelSource}
 						recordSource={previewSource}
 						{backdropSource}
 						backdropActive={visualizerActive}

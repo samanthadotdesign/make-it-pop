@@ -4,6 +4,7 @@
 
 	export let kind;
 	export let properties = {};
+	export let treatment = null;
 	export let animate = true;
 	export let visible = null;
 	export let playheadTimeline = null;
@@ -20,6 +21,7 @@
 	use:attachVinylShader={{
 		kind,
 		properties,
+		treatment,
 		animate,
 		visible,
 		playheadTimeline,
