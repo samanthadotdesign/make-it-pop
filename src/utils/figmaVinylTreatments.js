@@ -1,10 +1,11 @@
 // Vinyl body artwork from the editable Figma masters on 481:580.
 // Native layers use the source shader and its saved controls. When Figma's
 // library source is unavailable, animate the exact exported artwork instead.
-const images = import.meta.globEager('../assets/vinyl-artwork/*.png');
+const images = import.meta.globEager('../assets/vinyl-artwork/*.{png,webp}');
 
 function artwork(name) {
-	return images[`../assets/vinyl-artwork/${name}.png`].default;
+	const path = `../assets/vinyl-artwork/${name}`;
+	return (images[`${path}.png`] ?? images[`${path}.webp`]).default;
 }
 
 export const figmaVinylTreatments = {

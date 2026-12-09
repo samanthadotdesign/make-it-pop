@@ -1,9 +1,9 @@
 <script>
-	import { browser } from '$app/env';
 	import { base } from '$app/paths';
 	import { page } from '$app/stores';
 	import InlineSvg from 'svelte-inline-svg';
 	import ShelfIcon from '@components/Playlist/ShelfIcon.svelte';
+	import { warmListeningRoom } from '@utils/loadListeningRoom.js';
 	import { activeShelfRecord } from '@utils/shelfCatalog.js';
 
 	export let sessionRecord = undefined;
@@ -16,6 +16,10 @@
 	$: isHomePage = pathname === '/';
 	$: isListening = pathname.startsWith('/listen/');
 	$: turntablePath = (sessionRecord ?? $activeShelfRecord).path;
+
+	function warmTurntable() {
+		if (turntablePath.startsWith('/listen/')) warmListeningRoom();
+	}
 </script>
 
 {#if !isCustomizePage}
@@ -38,8 +42,10 @@
 			{:else}
 				<a
 					class="icon-link"
-					href={browser ? `${base}${turntablePath}${sessionRecord ? '?return=1' : ''}` : undefined}
+					href={`${base}${turntablePath}${sessionRecord ? '?return=1' : ''}`}
 					aria-label="Open turntable"
+					on:pointerdown={warmTurntable}
+					on:click={warmTurntable}
 				>
 					<ShelfIcon name="deck" />
 				</a>

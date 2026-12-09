@@ -7,12 +7,15 @@
 	import { page } from '$app/stores';
 	import Nav from '../components/Nav.svelte';
 	import { listeningSessionContext } from '@utils/listeningAudio.js';
+	import { loadListeningRoom } from '@utils/loadListeningRoom.js';
+	import { listeningRoomRetryURL, updatedListeningRoomURL } from '@utils/pagesRelease.js';
 	import { shelfRecords } from '@utils/shelfCatalog.js';
 
 	const listening = writable(null);
 	setContext(listeningSessionContext, listening);
 	let roomRecord;
 	let roomModule;
+	let failedRoomURL;
 	let prefersVisualizer = true;
 
 	$: pathname = $page.url.pathname.slice(base.length) || '/';
@@ -29,10 +32,30 @@
 	}
 	$: autoplay = !!deckRecord && $page.url.searchParams.get('play') === '1';
 	$: returnToSession = !!deckRecord && $page.url.searchParams.get('return') === '1';
-	$: if (browser && deckRecord && !roomModule) loadRoom();
+	$: if (
+		browser &&
+		deckRecord &&
+		(!roomModule || (failedRoomURL && failedRoomURL !== $page.url.href))
+	) {
+		loadRoom($page.url.href);
+	}
 
-	function loadRoom() {
-		roomModule = import('@components/Playlist/ListeningRoom.svelte');
+	function loadRoom(href) {
+		failedRoomURL = undefined;
+		const request = loadListeningRoom();
+		roomModule = request;
+		request.catch(async () => {
+			if (roomModule !== request) return;
+			failedRoomURL = href;
+			const stillWaiting = () => roomModule === request && $page.url.href === href && !$listening;
+			if (!stillWaiting()) return;
+			const updated = await updatedListeningRoomURL(base, href);
+			if (updated && stillWaiting()) window.location.replace(updated);
+		});
+	}
+
+	function retryRoom() {
+		window.location.replace(listeningRoomRetryURL(window.location.href));
 	}
 </script>
 
@@ -58,7 +81,7 @@
 		{:catch}
 			<div class="room-loading" role="status">
 				<p>The listening room couldn’t load.</p>
-				<button type="button" on:click={loadRoom}>Try again</button>
+				<button type="button" on:click={retryRoom}>Try again</button>
 			</div>
 		{/await}
 	</div>

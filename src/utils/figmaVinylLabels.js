@@ -1,9 +1,10 @@
 // Center label designs from the editable Figma masters on 481:580.
 // Artwork exports also serve as loading and device fallbacks for live labels.
-const images = import.meta.globEager('../assets/vinyl-labels/*.png');
+const images = import.meta.globEager('../assets/vinyl-labels/*.{png,webp}');
 
 export function figmaLabelArtwork(playlistId) {
-	return images[`../assets/vinyl-labels/${playlistId}.png`]?.default;
+	const path = `../assets/vinyl-labels/${playlistId}`;
+	return (images[`${path}.png`] ?? images[`${path}.webp`])?.default;
 }
 
 export const figmaLabelColors = {

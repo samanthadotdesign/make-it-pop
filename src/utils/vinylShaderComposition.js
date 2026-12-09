@@ -127,32 +127,41 @@ function colorChannels(color) {
 	return [channels[0], channels[1], channels[2], channels[3] ?? 1];
 }
 
-async function loadImage(url) {
+async function loadImage(url, signal) {
 	const image = new Image();
+	const abort = () => image.removeAttribute('src');
+	signal?.addEventListener('abort', abort, { once: true });
 	image.src = url;
-	await image.decode();
-	return image;
+	try {
+		await image.decode();
+		return image;
+	} finally {
+		signal?.removeEventListener('abort', abort);
+	}
 }
 
-async function loadLayer(layer) {
-	const maskImage = layer.mask ? await loadImage(layer.mask) : null;
+async function loadLayer(layer, signal) {
+	const maskImage = layer.mask ? await loadImage(layer.mask, signal) : null;
+	if (signal?.aborted) return null;
 	if (layer.shader) {
 		const load = figmaShaderModules[layer.shader];
 		if (!load) throw new Error(`Missing vinyl shader ${layer.shader}`);
 		return { ...layer, maskImage, module: await load(), state: {} };
 	}
 	if (layer.kind === 'image') {
-		return { ...layer, maskImage, image: await loadImage(layer.image) };
+		return { ...layer, maskImage, image: await loadImage(layer.image, signal) };
 	}
 	if (layer.kind === 'solid') return { ...layer, maskImage, rgba: colorChannels(layer.color) };
 	throw new Error(`Unsupported vinyl paint ${layer.kind}`);
 }
 
-export async function createVinylShaderComposition(device, treatment) {
+export async function createVinylShaderComposition(device, treatment, signal) {
+	if (signal?.aborted) return null;
 	const [fills, effects] = await Promise.all([
-		Promise.all(treatment.fills.map(loadLayer)),
-		Promise.all((treatment.effects ?? []).map(loadLayer))
+		Promise.all(treatment.fills.map((layer) => loadLayer(layer, signal))),
+		Promise.all((treatment.effects ?? []).map((layer) => loadLayer(layer, signal)))
 	]);
+	if (signal?.aborted) return null;
 	const surface = document.createElement('canvas');
 	const context = surface.getContext('webgpu');
 	if (!context) return null;
@@ -283,6 +292,7 @@ export async function createVinylShaderComposition(device, treatment) {
 		context.unconfigure();
 	}
 
+	signal?.addEventListener('abort', destroy, { once: true });
 	device.pushErrorScope('validation');
 	let error;
 	try {
@@ -301,7 +311,9 @@ export async function createVinylShaderComposition(device, treatment) {
 	} catch (cause) {
 		error = cause;
 	}
-	const validationError = await device.popErrorScope();
+	const validationError = await device.popErrorScope().catch((cause) => cause);
+	signal?.removeEventListener('abort', destroy);
+	if (destroyed) return null;
 	if (error || validationError) {
 		destroy();
 		throw error ?? new Error(validationError.message);

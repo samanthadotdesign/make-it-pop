@@ -1,8 +1,8 @@
 <script>
-	import { browser } from '$app/env';
 	import { base } from '$app/paths';
 	import { getContext, onMount, tick } from 'svelte';
 	import { listeningSessionContext, primeListeningAudio } from '@utils/listeningAudio.js';
+	import { warmListeningRoom } from '@utils/loadListeningRoom.js';
 	import { activeShelfRecord } from '@utils/shelfCatalog.js';
 	import { shelfPalette } from '@utils/shelfPalette.js';
 	import { followVinylShadow } from '@utils/vinylTitleShadow.js';
@@ -14,7 +14,7 @@
 
 	const listening = getContext(listeningSessionContext);
 	const shelfPerspective = 1200;
-	const mobileArtworkSettleMs = 150;
+	const mobileArtworkSettleMs = 80;
 	const backgroundColors = ['--sky', '--ground', '--glow', '--reflection'];
 
 	let scroller;
@@ -22,6 +22,7 @@
 	let desktop = false;
 	let reducedMotion = false;
 	let restored = false;
+	let shelfPainted = false;
 	let position = 0;
 	let scrollOffset = 0;
 	let pitch = 1;
@@ -50,16 +51,17 @@
 	$: palettes = items.map(shelfPalette);
 	$: backgroundStyle = shelfBackground(palettes, reducedMotion ? activeIndex : focusPosition);
 	$: if (restored && current) activeShelfRecord.set(current);
-	$: scheduleMobileArtwork(restored && !desktop && !reducedMotion ? activeIndex : undefined);
+	$: scheduleMobileArtwork(shelfPainted && !desktop && !reducedMotion ? activeIndex : undefined);
 	$: if (!desktop) shaderSurfaces = {};
 
 	function scheduleMobileArtwork(index) {
 		clearTimeout(mobileArtworkTimer);
-		mobileLiveIndex = undefined;
-		if (index === undefined) return;
-		// During a fast swipe, keep displaying artwork without starting GPU work for records
-		// that will have moved out of focus before their shaders are ready.
-		mobileArtworkTimer = setTimeout(() => (mobileLiveIndex = index), mobileArtworkSettleMs);
+		if (index === undefined || mobileLiveIndex === undefined) {
+			mobileLiveIndex = index;
+		} else if (mobileLiveIndex !== index) {
+			// Keep the current shader mounted until the swipe picks the next record.
+			mobileArtworkTimer = setTimeout(() => (mobileLiveIndex = index), mobileArtworkSettleMs);
+		}
 	}
 
 	function shelfBackground(palettes, position) {
@@ -140,7 +142,10 @@
 		if (!(event.key in indexes)) return;
 		event.preventDefault();
 		hoveredIndex = undefined;
-		scrollTo(indexes[event.key], 'smooth');
+		scrollTo(
+			indexes[event.key],
+			event.key === 'Home' || event.key === 'End' ? 'instant' : 'smooth'
+		);
 	}
 
 	function beginDrag(event) {
@@ -179,14 +184,28 @@
 			return;
 		}
 		$activeShelfRecord = record;
+		if (Array.isArray(record.tracks)) warmListeningRoom();
+	}
+
+	function warmCurrentRoom() {
+		if (Array.isArray(current?.tracks)) warmListeningRoom();
+	}
+
+	function playCurrentRecord() {
+		if (!Array.isArray(current?.tracks)) return;
+		primeListeningAudio();
+		warmListeningRoom();
 	}
 
 	function stackShift(distance) {
 		return -Math.sign(distance) * Math.max(0, Math.abs(distance) - 3) * 0.36;
 	}
 
+	function recordTilt(distance) {
+		return Math.sign(distance) * Math.min(70, Math.max(0, Math.abs(distance) * 34.9 - 13.4));
+	}
+
 	function recordPose(distance, pitch, focusDistance) {
-		const magnitude = Math.abs(distance);
 		const focusMagnitude = Math.abs(focusDistance);
 		const angle = Math.min(70, Math.max(0, focusMagnitude * 34.9 - 13.4));
 		const side = Math.sign(focusDistance);
@@ -198,7 +217,7 @@
 		// Keep the outside edges nearer to the shared camera on either side of the front record.
 		const sightline = (Math.atan2(cameraOffset, shelfPerspective - depth) * 180) / Math.PI;
 		return [
-			`--tilt: ${Math.sign(distance) * Math.min(70, Math.max(0, magnitude * 34.9 - 13.4))}deg`,
+			`--tilt: ${recordTilt(distance)}deg`,
 			`--stack-offset: ${shift}`,
 			`--camera-offset: ${cameraOffset}px`,
 			`--record-depth: ${depth}px`,
@@ -218,6 +237,10 @@
 
 		async function measure() {
 			const index = Math.round(position);
+			const wasDesktop = desktop;
+			const previousPitch = pitch;
+			const previousEndStart = endStart;
+			const previousEndPitch = endPitch;
 			desktop = desktopQuery.matches;
 			if (!desktop) hoveredIndex = undefined;
 			const firstSlot = row.firstElementChild;
@@ -241,15 +264,23 @@
 				mobileArtworkAfter = Math.max(2, Math.ceil((scroller.clientHeight - axis + edge) / pitch));
 			}
 
+			const needsReposition =
+				desktop !== wasDesktop ||
+				pitch !== previousPitch ||
+				(desktop && (endStart !== previousEndStart || endPitch !== previousEndPitch));
 			await tick();
 			if (!scroller) return;
-			if (!wheelScrolling && !drag) scrollTo(index);
+			if (needsReposition && !wheelScrolling && !drag) scrollTo(index);
 			scrollPosition();
 		}
 
 		measure();
 		syncMotionPreference();
 		restored = true;
+		// Give the artwork and controls a paint before initializing the graphics device.
+		let paintFrame = requestAnimationFrame(() => {
+			paintFrame = requestAnimationFrame(() => (shelfPainted = true));
+		});
 		const observer = new ResizeObserver(measure);
 		observer.observe(scroller);
 		desktopQuery.addEventListener('change', measure);
@@ -261,6 +292,7 @@
 			desktopQuery.removeEventListener('change', measure);
 			motionQuery.removeEventListener('change', syncMotionPreference);
 			scroller.removeEventListener('wheel', handleWheel);
+			cancelAnimationFrame(paintFrame);
 			clearTimeout(wheelTimer);
 			clearTimeout(mobileArtworkTimer);
 		};
@@ -310,10 +342,12 @@
 					<a
 						class="disc"
 						sveltekit:prefetch
-						href={browser ? `${base}${record.path}` : undefined}
+						href={`${base}${record.path}`}
 						aria-label={record.artist ? `${record.name} by ${record.artist}` : record.name}
 						aria-current={index === activeIndex ? 'true' : undefined}
-						style={recordPose(distance, pitch, focusDistance)}
+						style={desktop
+							? recordPose(distance, pitch, focusDistance)
+							: `--tilt: ${recordTilt(distance)}deg`}
 						draggable="false"
 						on:pointermove={(event) => hoverRecord(event, index)}
 						on:focus={() => focusRecord(index)}
@@ -325,9 +359,10 @@
 								spinning={index === activeIndex}
 								smoothSpin={desktop}
 								{reducedMotion}
-								live={desktop || index === mobileLiveIndex}
-								showPoster={!desktop}
-								priority={!desktop && index === activeIndex}
+								live={(desktop && shelfPainted) || index === mobileLiveIndex}
+								showPoster={!desktop || index === activeIndex}
+								maxRenderSize={desktop ? null : 320}
+								priority={index === activeIndex}
 								beveled
 								on:surface={(event) => {
 									if (desktop) shaderSurfaces[record.id] = event.detail.canvas;
@@ -350,11 +385,10 @@
 				<p aria-live="polite" title={current.name}>{current.name}</p>
 				<a
 					class="play"
-					href={browser
-						? `${base}${current.path}${Array.isArray(current.tracks) ? '?play=1' : ''}`
-						: undefined}
+					href={`${base}${current.path}${Array.isArray(current.tracks) ? '?play=1' : ''}`}
 					aria-label="Play {current.name}"
-					on:click={() => Array.isArray(current.tracks) && primeListeningAudio()}
+					on:pointerdown={warmCurrentRoom}
+					on:click={playCurrentRecord}
 				>
 					<ShelfIcon name="play" />
 				</a>
@@ -521,7 +555,8 @@
 		border-radius: 50%;
 	}
 
-	.play:hover {
+	.play:hover,
+	.play:active {
 		background: #15151513;
 	}
 

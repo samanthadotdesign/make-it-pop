@@ -6,8 +6,7 @@
 	import {
 		getListeningAudio,
 		playListeningAudio,
-		prepareListeningAnalysis,
-		primeListeningAudio
+		prepareListeningAnalysis
 	} from '@utils/listeningAudio.js';
 	import { activeShelfRecord, shelfRecords } from '@utils/shelfCatalog.js';
 	import ListeningBackdrop from './ListeningBackdrop.svelte';
@@ -24,14 +23,10 @@
 
 	let record = initialRecord;
 	let arrivalKey;
-	let deckVersion = 0;
 	let deck;
-	let previewDeck;
 	let audio;
 	let recordSource = null;
-	let previewSource = null;
 	let labelSource = null;
-	let previewLabelSource = null;
 	let backdropSource = null;
 	let trackIndex = record.tracks.findIndex(({ src }) => src);
 	let playing = false;
@@ -81,6 +76,7 @@
 
 	function toggleVisualizer() {
 		prefersVisualizer = !prefersVisualizer;
+		if (prefersVisualizer && (playing || cueing)) prepareListeningAnalysis();
 	}
 
 	function cancelPlayback() {
@@ -97,21 +93,19 @@
 		deck.pause();
 	}
 
-	function start(fromGesture = false) {
+	function start() {
 		if (exchange || !record.tracks[trackIndex]?.src) return;
-		if (fromGesture) primeListeningAudio();
-		else prepareListeningAnalysis();
 		started = true;
-		cueing = true;
 		paused = false;
-		status = 'Cueing record…';
+		playTrack(trackIndex);
 		deck.start();
+		if (visualizerActive) prepareListeningAnalysis();
 	}
 
 	function togglePlayback() {
 		if (exchange) exchange.autoplay = !exchange.autoplay;
 		else if (playing || cueing) pause();
-		else start(true);
+		else start();
 	}
 
 	function toggleDisplayedPlayback() {
@@ -120,7 +114,6 @@
 			return;
 		}
 		if (preview.trackIndex < 0) return;
-		primeListeningAudio();
 		switchRecord(preview.record, true, preview.trackIndex);
 	}
 
@@ -160,6 +153,9 @@
 
 		trackIndex = index;
 		const thisRequest = ++request;
+		cueing = true;
+		playing = false;
+		status = 'Loading track…';
 		const source = `${base}${next.src}`;
 		if (audio.getAttribute('src') !== source) {
 			playbackProgress = 0;
@@ -188,10 +184,6 @@
 		}
 	}
 
-	function onCue() {
-		if (cueing) playTrack(trackIndex);
-	}
-
 	function selectRecord(next, index = next.tracks.findIndex(({ src }) => src)) {
 		playbackProgress = 0;
 		recordSource = null;
@@ -202,10 +194,6 @@
 	}
 
 	function openPreview(next) {
-		if (preview?.record.id !== next.id) {
-			previewSource = null;
-			previewLabelSource = null;
-		}
 		preview = {
 			record: next,
 			trackIndex: next.tracks.findIndex(({ src }) => src),
@@ -219,8 +207,6 @@
 		if (!preview) return;
 		infoOpen = preview.previousInfoOpen;
 		preview = null;
-		previewSource = null;
-		previewLabelSource = null;
 	}
 
 	function openRecord(next, playOnArrival, returning) {
@@ -250,21 +236,17 @@
 		}).catch((error) => console.error('Could not update the selected record URL:', error));
 	}
 
-	async function switchRecord(next, playOnArrival, index) {
+	function switchRecord(next, playOnArrival, index) {
 		cancelPlayback();
-		const navigationRequest = request;
 		exchange = null;
 		started = false;
 		paused = false;
 		infoOpen = preview?.record.id === next.id && infoOpen;
 		preview = null;
-		previewSource = null;
-		previewLabelSource = null;
 		status = '';
 		selectRecord(next, index);
-		deckVersion += 1;
-		await tick();
-		if (playOnArrival && request === navigationRequest) start();
+		deck.reset();
+		if (playOnArrival) start();
 	}
 
 	function nextShelfRecord() {
@@ -303,11 +285,7 @@
 		}
 
 		selectRecord(swap.record);
-		if (preview?.record.id === swap.record.id) {
-			preview = null;
-			previewSource = null;
-			previewLabelSource = null;
-		}
+		if (preview?.record.id === swap.record.id) preview = null;
 		// The old pressing is out of frame. Let the new artwork reach the deck before it inserts.
 		await tick();
 		if (exchange !== swap) return;
@@ -325,15 +303,16 @@
 		}
 		if (exchange) return;
 		if (index !== trackIndex) playbackProgress = 0;
-		if (playing) playTrack(index, true);
+		if (playing || cueing) playTrack(index, true);
 		else {
 			trackIndex = index;
-			if (!cueing) start(true);
+			start();
 		}
 	}
 
 	function onAudioError() {
 		if (
+			!audio.error ||
 			!(cueing || playing) ||
 			audio.getAttribute('src') !== `${base}${record.tracks[trackIndex]?.src}`
 		)
@@ -365,10 +344,6 @@
 	});
 </script>
 
-<svelte:head>
-	{#if visible}<title>{displayedRecord.name} · make it pop</title>{/if}
-</svelte:head>
-
 <svelte:window
 	on:keydown={(event) => {
 		if (event.key === 'Escape' && infoOpen && visible) closeInfo();
@@ -388,7 +363,7 @@
 				playing={playing && !preview}
 				animate={!reducedMotion && (!started || !!preview || cueing || playing)}
 				on:surface={(event) => (backdropSource = event.detail.canvas)}
-				on:frame={() => (preview ? previewDeck : deck)?.refreshBackdrop()}
+				on:frame={() => deck?.refreshBackdrop()}
 			/>
 		</div>
 	{/if}
@@ -398,6 +373,8 @@
 				<RecordArtwork
 					{record}
 					{reducedMotion}
+					posterSurface
+					priority={visible && !preview}
 					visible={visible && !preview}
 					on:surface={(event) => (recordSource = event.detail.canvas)}
 					on:frame={(event) => deck?.refreshRecordArtwork(event.detail.canvas)}
@@ -407,58 +384,25 @@
 			</div>
 		{/key}
 	{/if}
-	{#if preview?.record.treatment}
-		{#key preview.record.id}
-			<div class="texture" aria-hidden="true">
-				<RecordArtwork
-					record={preview.record}
-					{reducedMotion}
-					{visible}
-					on:surface={(event) => (previewSource = event.detail.canvas)}
-					on:frame={(event) => previewDeck?.refreshRecordArtwork(event.detail.canvas)}
-					on:labelsurface={(event) => (previewLabelSource = event.detail.canvas)}
-					on:labelframe={(event) => previewDeck?.refreshLabelArtwork(event.detail.canvas)}
-				/>
-			</div>
-		{/key}
-	{/if}
-
 	<div class="stage-viewport">
 		<div class="model">
-			<div class="active-deck" hidden={!!preview}>
-				{#key deckVersion}
-					<TurntableScene
-						bind:this={deck}
-						recordColor={record.treatment?.color ?? record.color}
-						labelColor={record.labelColor}
-						labelArtwork={record.labelArtwork}
-						{labelSource}
-						{recordSource}
-						backdropSource={preview ? null : backdropSource}
-						backdropActive={visualizerActive && !preview}
-						visible={visible && !preview}
-						inspectable={paused && !exchange}
-						on:cue={onCue}
-						on:exchange={onExchange}
-						on:inspect={inspectDeck}
-					/>
-				{/key}
+			<div class="active-deck">
+				<TurntableScene
+					bind:this={deck}
+					recordColor={record.treatment?.color ?? record.color}
+					labelColor={record.labelColor}
+					labelArtwork={record.labelArtwork}
+					{labelSource}
+					{recordSource}
+					{backdropSource}
+					backdropActive={visualizerActive}
+					{visible}
+					preview={!!preview}
+					inspectable={!preview && paused && !exchange}
+					on:exchange={onExchange}
+					on:inspect={inspectDeck}
+				/>
 			</div>
-			{#if preview}
-				{#key preview.record.id}
-					<TurntableScene
-						bind:this={previewDeck}
-						recordColor={preview.record.treatment?.color ?? preview.record.color}
-						labelColor={preview.record.labelColor}
-						labelArtwork={preview.record.labelArtwork}
-						labelSource={previewLabelSource}
-						recordSource={previewSource}
-						{backdropSource}
-						backdropActive={visualizerActive}
-						{visible}
-					/>
-				{/key}
-			{/if}
 		</div>
 	</div>
 

@@ -1,5 +1,7 @@
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { releaseMetaName, releasePath } from '../src/utils/pagesRelease.js';
 
 export default function githubPages() {
 	return {
@@ -14,7 +16,19 @@ export default function githubPages() {
 			// Serve the same client router for the shelf and direct links to a record.
 			await builder.prerender({ dest: destination, fallback: 'index.html' });
 			const index = join(destination, 'index.html');
-			if (!(await stat(index)).size) throw new Error('GitHub Pages generated an empty entry page.');
+			const html = await readFile(index, 'utf8');
+			if (!html.includes('</head>')) throw new Error('GitHub Pages entry has no document head.');
+			const version = createHash('sha256')
+				.update(html)
+				.update(process.env.GITHUB_SHA ?? '')
+				.digest('hex');
+			await Promise.all([
+				writeFile(
+					index,
+					html.replace('</head>', `<meta name="${releaseMetaName}" content="${version}"></head>`)
+				),
+				writeFile(join(destination, releasePath), JSON.stringify({ version }))
+			]);
 			await copyFile(index, join(destination, '404.html'));
 
 			const albumAudio = JSON.parse(await readFile('src/utils/recordAudio.json', 'utf8'));

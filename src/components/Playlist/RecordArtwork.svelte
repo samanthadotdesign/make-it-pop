@@ -12,6 +12,8 @@
 	export let beveled = false;
 	export let live = true;
 	export let showPoster = false;
+	export let posterSurface = false;
+	export let maxRenderSize = null;
 	export let priority = false;
 	export let textureStrength = 'strong';
 
@@ -21,12 +23,14 @@
 	let glassImage;
 	let glassMask;
 	let bodySurface;
+	let posterBodySurface;
 	let glassCanvas;
 	let labelShaderSurface;
 	let labelSurface;
 	$: pressingColor = record.treatment?.color ?? record.color ?? record.tint;
 	$: if (!live) {
 		bodySurface = undefined;
+		posterBodySurface = undefined;
 		labelShaderSurface = undefined;
 		labelSurface = undefined;
 	}
@@ -35,7 +39,7 @@
 	$: glassUsesLabel = record.labelGlass?.source === 'label';
 	$: glassSource = glassUsesLabel
 		? labelShaderSurface ?? glassImage ?? (record.labelTreatment ? undefined : labelImage)
-		: bodySurface;
+		: bodySurface ?? posterBodySurface;
 	$: if (glassCanvas && glassSource && record.labelGlass) {
 		drawGlassLabel(glassCanvas, glassSource, record.labelGlass, glassMask);
 	}
@@ -43,12 +47,14 @@
 		(record.textureStrength ?? textureStrength) === 'strong' ? 'strong' : 'subtle';
 
 	function captureImage(image, enabled) {
+		let captured = false;
+
 		function loaded() {
 			if (!enabled) return;
 			const size = Math.min(image.naturalWidth, image.naturalHeight);
-			if (!size) return;
+			if (!size || captured) return;
 			const canvas = document.createElement('canvas');
-			canvas.width = canvas.height = Math.min(size, showPoster ? 320 : 1024);
+			canvas.width = canvas.height = Math.min(size, maxRenderSize ?? 1024);
 			const context = canvas.getContext('2d');
 			if (!context) return;
 			context.fillStyle = pressingColor ?? '#535350';
@@ -64,7 +70,9 @@
 				canvas.width,
 				canvas.height
 			);
-			publishBodySurface(canvas);
+			captured = true;
+			posterBodySurface = canvas;
+			if (!bodySurface) dispatch('surface', { canvas });
 		}
 
 		image.addEventListener('load', loaded);
@@ -72,6 +80,7 @@
 		return {
 			update(next) {
 				enabled = next;
+				if (!enabled) captured = false;
 				if (image.complete) loaded();
 			},
 			destroy: () => image.removeEventListener('load', loaded)
@@ -84,6 +93,7 @@
 	}
 
 	function publishBodyFrame(event) {
+		if (!live || event.detail.canvas !== bodySurface) return;
 		if (glassCanvas && !glassUsesLabel && record.labelGlass && labelSurface) {
 			drawGlassLabel(glassCanvas, event.detail.canvas, record.labelGlass, glassMask);
 		}
@@ -207,31 +217,32 @@
 		<div class="rotor" class:spinning use:spinRecord={{ spinning, smoothSpin, reducedMotion }}>
 			{#if record.treatment}
 				<div class="artwork">
-					{#if record.treatment.kind === 'image' || (showPoster && record.treatment.image)}
+					{#if record.treatment.image && (record.treatment.kind === 'image' || showPoster || posterSurface)}
 						<img
 							class="artwork-image"
-							class:shader-ready={live && bodySurface && record.treatment.kind !== 'image'}
 							src={record.treatment.image}
 							alt=""
 							draggable="false"
 							loading={priority ? 'eager' : 'lazy'}
-							fetchpriority={priority ? 'high' : undefined}
+							fetchpriority={priority ? 'high' : 'low'}
 							decoding="async"
-							use:captureImage={live && record.treatment.kind === 'image'}
+							use:captureImage={live && (record.treatment.kind === 'image' || posterSurface)}
 						/>
 					{/if}
 					{#if live && record.treatment.kind !== 'image'}
-						<VinylShader
-							kind={record.treatment.kind}
-							properties={record.treatment.properties}
-							treatment={record.treatment}
-							animate={!reducedMotion && record.treatment.animated !== false}
-							{visible}
-							maxRenderSize={showPoster ? 320 : null}
-							playheadTimeline={record.treatment.playheadTimeline ?? null}
-							on:surface={(event) => publishBodySurface(event.detail.canvas)}
-							on:frame={publishBodyFrame}
-						/>
+						<div class="live-artwork" class:ready={bodySurface}>
+							<VinylShader
+								kind={record.treatment.kind}
+								properties={record.treatment.properties}
+								treatment={record.treatment}
+								animate={!reducedMotion && record.treatment.animated !== false}
+								{visible}
+								{maxRenderSize}
+								playheadTimeline={record.treatment.playheadTimeline ?? null}
+								on:surface={(event) => publishBodySurface(event.detail.canvas)}
+								on:frame={publishBodyFrame}
+							/>
+						</div>
 					{/if}
 				</div>
 			{:else}
@@ -246,11 +257,13 @@
 					{#key record.labelArtwork}
 						<img
 							class="label-image"
-							class:label-ready={labelImageReady && !labelSurface}
+							class:label-ready={labelImageReady}
+							class:label-covered={labelSurface}
 							src={record.labelArtwork}
 							alt=""
 							draggable="false"
 							loading={priority ? 'eager' : 'lazy'}
+							fetchpriority={priority ? 'high' : 'low'}
 							decoding="async"
 							use:trackLabelArtwork
 						/>
@@ -269,6 +282,7 @@
 				{#if live && record.labelTreatment}
 					<span
 						class="label-shader"
+						class:ready={labelShaderSurface}
 						class:glass-sampling={glassCanvas && labelSurface === glassCanvas}
 					>
 						<VinylShader
@@ -282,7 +296,12 @@
 					</span>
 				{/if}
 				{#if live && record.labelGlass}
-					<canvas bind:this={glassCanvas} class="glass-label" aria-hidden="true" />
+					<canvas
+						bind:this={glassCanvas}
+						class="glass-label"
+						class:ready={glassCanvas && labelSurface === glassCanvas}
+						aria-hidden="true"
+					/>
 				{/if}
 			</span>
 		</div>
@@ -298,6 +317,7 @@
 				alt=""
 				draggable="false"
 				decoding="async"
+				fetchpriority="low"
 				loading="lazy"
 			/>
 		</picture>
@@ -394,8 +414,10 @@
 		object-fit: cover;
 	}
 
-	.shader-ready {
-		visibility: hidden;
+	.live-artwork {
+		position: absolute;
+		inset: 0;
+		background-color: var(--pressing);
 	}
 
 	.surface,
@@ -434,6 +456,24 @@
 		visibility: visible;
 	}
 
+	.live-artwork,
+	.label-shader,
+	.glass-label {
+		opacity: 0;
+		transition: opacity 120ms ease-out;
+	}
+
+	.live-artwork.ready,
+	.label-shader.ready,
+	.glass-label.ready {
+		opacity: 1;
+	}
+
+	.label-covered {
+		opacity: 0;
+		transition: opacity 120ms ease-out;
+	}
+
 	.label-shader,
 	.glass-label {
 		position: absolute;
@@ -457,6 +497,13 @@
 	@media (prefers-reduced-motion: reduce) {
 		.rotor {
 			will-change: auto;
+		}
+
+		.live-artwork,
+		.label-shader,
+		.glass-label,
+		.label-covered {
+			transition: none;
 		}
 	}
 </style>

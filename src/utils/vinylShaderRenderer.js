@@ -12,6 +12,7 @@ let deviceRequest;
 const figmaRenderers = new Map();
 let webGL;
 let gradientSurface;
+const nativeSetupTimeout = 2500;
 
 function getDevice() {
 	if (!navigator.gpu) return null;
@@ -30,10 +31,36 @@ function getDevice() {
 	return deviceRequest;
 }
 
-async function createFigmaRenderer(kind, initialProperties) {
+async function loadNativeRenderer(load, signal) {
+	if (signal?.aborted) return null;
+	const attempt = new AbortController();
+	const abort = () => attempt.abort();
+	signal?.addEventListener('abort', abort, { once: true });
+	const timeout = setTimeout(abort, nativeSetupTimeout);
+	const cancelled = new Promise((resolve) => {
+		attempt.signal.addEventListener('abort', () => resolve(null), { once: true });
+	});
+	const pending = Promise.resolve()
+		.then(() => load(attempt.signal))
+		.then((backend) => {
+			if (!attempt.signal.aborted) return backend;
+			backend?.destroy?.();
+			return null;
+		})
+		.catch(() => null);
+	try {
+		return await Promise.race([pending, cancelled]);
+	} finally {
+		clearTimeout(timeout);
+		signal?.removeEventListener('abort', abort);
+	}
+}
+
+async function createFigmaRenderer(kind, initialProperties, signal) {
 	const device = await getDevice();
-	if (!device) return null;
+	if (!device || signal.aborted) return null;
 	const shader = await figmaShaders[kind]();
+	if (signal.aborted) return null;
 	const surface = document.createElement('canvas');
 	const context = surface.getContext('webgpu');
 	if (!context) return null;
@@ -54,6 +81,8 @@ async function createFigmaRenderer(kind, initialProperties) {
 	}
 
 	function destroy() {
+		if (lost) return;
+		lost = true;
 		for (const key of [
 			'quad',
 			'uniformBuf',
@@ -67,6 +96,7 @@ async function createFigmaRenderer(kind, initialProperties) {
 		context.unconfigure();
 	}
 
+	signal.addEventListener('abort', destroy, { once: true });
 	device.pushErrorScope('validation');
 	let error;
 	try {
@@ -75,16 +105,14 @@ async function createFigmaRenderer(kind, initialProperties) {
 	} catch (reason) {
 		error = reason;
 	}
-	const validationError = await device.popErrorScope();
-	if (error || validationError) {
+	const validationError = await device.popErrorScope().catch(() => true);
+	signal.removeEventListener('abort', destroy);
+	if (lost || error || validationError) {
 		destroy();
 		return null;
 	}
 
-	device.lost.then(() => {
-		lost = true;
-		destroy();
-	});
+	device.lost.then(destroy);
 	return { surface, draw, name: 'figma-webgpu' };
 }
 
@@ -92,10 +120,11 @@ function getFigmaRenderer(kind, properties, fullSize) {
 	// The background has its own render target so it and the record can draw at different sizes.
 	const key = fullSize ? `${kind}:background` : kind;
 	if (!figmaRenderers.has(key)) {
-		figmaRenderers.set(
-			key,
-			createFigmaRenderer(kind, properties).catch(() => null)
-		);
+		const pending = loadNativeRenderer((signal) => createFigmaRenderer(kind, properties, signal));
+		figmaRenderers.set(key, pending);
+		pending.then((backend) => {
+			if (!backend && figmaRenderers.get(key) === pending) figmaRenderers.delete(key);
+		});
 	}
 	return figmaRenderers.get(key);
 }
@@ -340,8 +369,8 @@ export function attachVinylShader(canvas, initialOptions) {
 	let options = initialOptions;
 	let timeline = playheadTimeline(options);
 	let renderer;
-	let initialization = 0;
-	let initializing = false;
+	let initialization;
+	let revision = 0;
 	let disposed = false;
 	let intersecting = false;
 	let needsRender = true;
@@ -380,10 +409,16 @@ export function attachVinylShader(canvas, initialOptions) {
 		schedule();
 	}
 
+	function park() {
+		cancelAnimationFrame(frame);
+		frame = 0;
+		previousTime = null;
+	}
+
 	function schedule() {
 		if (disposed || frame || !canRender()) return;
 		if (!renderer) {
-			if (!initializing) initialize();
+			if (!initialization) initialize();
 			return;
 		}
 		if (needsRender || shouldAnimate()) frame = requestAnimationFrame(draw);
@@ -391,7 +426,7 @@ export function attachVinylShader(canvas, initialOptions) {
 
 	function draw(time) {
 		frame = 0;
-		if (!canRender()) return;
+		if (disposed || !canRender()) return;
 		const playing = shouldAnimate();
 		const delta = previousTime === null ? 0 : time - previousTime;
 		if (!needsRender && playing && previousTime !== null && delta < 31) {
@@ -410,80 +445,127 @@ export function attachVinylShader(canvas, initialOptions) {
 		);
 		const width = Math.max(1, Math.round(canvasWidth * ratio));
 		const height = Math.max(1, Math.round(canvasHeight * ratio));
-		if (canvas.width !== width) canvas.width = width;
-		if (canvas.height !== height) canvas.height = height;
 		const artworkTime = reducedMotion.matches ? 0 : elapsed;
-		let result;
+		const drawnRevision = revision;
+		const backend = renderer;
+		let drewFrame = false;
 		try {
-			result = renderer.draw(
+			const result = backend.draw(
 				width,
 				height,
 				artworkTime,
 				getProperties(motion?.properties ?? options.properties)
 			);
-		} catch (error) {
-			if (options.kind !== 'figma') throw error;
-			result = false;
-		}
-		if (result === false) {
-			if (options.kind === 'figma') {
-				renderer.destroy?.();
-				renderer = null;
-				initialize(true);
-			} else {
-				setRenderer(null);
-				invalidate();
+			if (disposed || drawnRevision !== revision) return;
+			if (result !== false) {
+				if (canvas.width !== width) canvas.width = width;
+				if (canvas.height !== height) canvas.height = height;
+				context.clearRect(0, 0, width, height);
+				drawVinylLayer(context, backend.surface, artworkTime, options.treatment);
+				drewFrame = true;
 			}
+		} catch {
+			// A lost render context can report failure while drawing or copying its surface.
+		}
+		if (disposed || drawnRevision !== revision) return;
+		if (!drewFrame) {
+			recoverRenderer();
 			return;
 		}
-		context.clearRect(0, 0, width, height);
-		drawVinylLayer(context, renderer.surface, artworkTime, options.treatment);
+		needsRender = false;
+		if (canvas.dataset.shaderRenderer !== renderer.name) {
+			canvas.dataset.shaderRenderer = renderer.name;
+		}
 		if (!ready) {
 			ready = true;
 			options.surface(canvas);
 		}
+		if (disposed || drawnRevision !== revision) return;
 		options.frame(canvas);
-		needsRender = false;
 		schedule();
 	}
 
-	function setRenderer(backend) {
-		renderer = backend ?? getWebGLRenderer(options.kind) ?? createGradientRenderer(options.kind);
-		canvas.dataset.shaderRenderer = renderer.name;
+	function legacyFallback(kind, allowWebGL = true) {
+		if (allowWebGL) {
+			try {
+				const backend = getWebGLRenderer(kind);
+				if (backend) return backend;
+			} catch {
+				// A failed graphics context can still use the 2D approximation.
+			}
+		}
+		return createGradientRenderer(kind);
+	}
+
+	function recoverRenderer() {
+		const failed = renderer;
+		renderer = null;
+		previousTime = null;
+		failed.destroy?.();
+		if (options.kind === 'figma') {
+			if (failed.name !== 'figma-artwork-fallback') initialize(true);
+		} else if (failed.name !== 'animated-2d-fallback') {
+			renderer = legacyFallback(options.kind, failed.name === 'figma-webgpu');
+			invalidate();
+		}
 	}
 
 	async function initialize(fallbackOnly = false) {
 		const { kind, properties, maxRenderSize, treatment } = options;
-		if (kind === 'figma') {
-			const version = ++initialization;
-			initializing = true;
-			let backend;
-			if (!fallbackOnly && treatment.fills?.length) {
-				try {
-					const device = await getDevice();
-					if (device) backend = await createVinylShaderComposition(device, treatment);
-				} catch {
-					// Keep the Figma artwork visible on devices that cannot run its shader.
+		if (kind !== 'figma' && !figmaShaders[kind]) return;
+		const request = new AbortController();
+		initialization = request;
+		let backend;
+		try {
+			if (kind === 'figma') {
+				if (!fallbackOnly && treatment.fills?.length) {
+					backend = await loadNativeRenderer(async (signal) => {
+						const device = await getDevice();
+						if (!device || signal.aborted) return null;
+						return createVinylShaderComposition(device, treatment, signal);
+					}, request.signal);
 				}
+				if (!request.signal.aborted) backend ??= await createVinylShaderFallback(treatment);
+			} else {
+				backend = await getFigmaRenderer(kind, properties, !!maxRenderSize);
+				if (!request.signal.aborted) backend ??= legacyFallback(kind);
 			}
-			backend ??= await createVinylShaderFallback(treatment);
-			if (disposed || version !== initialization) {
-				backend.destroy?.();
-				return;
-			}
-			initializing = false;
-			setRenderer(backend);
-			invalidate();
+		} catch {
+			// Leave the current artwork's static preview in place if no backend can initialize.
+		}
+		if (request !== initialization || disposed) {
+			backend?.destroy?.();
 			return;
 		}
-		if (!figmaShaders[kind]) return;
-		const version = ++initialization;
-		initializing = true;
-		const backend = await getFigmaRenderer(kind, properties, !!maxRenderSize);
-		if (disposed || version !== initialization) return;
-		initializing = false;
-		setRenderer(backend);
+		initialization = null;
+		if (backend) {
+			renderer = backend;
+			invalidate();
+		}
+	}
+
+	function visibilityChanged() {
+		if (!canRender()) {
+			park();
+			return;
+		}
+		previousTime = null;
 		invalidate();
+	}
+
+	function resetArtwork(replaceRenderer) {
+		revision += 1;
+		park();
+		initialization?.abort();
+		initialization = null;
+		if (replaceRenderer) {
+			renderer?.destroy?.();
+			renderer = null;
+		}
+		ready = false;
+		elapsed = 0;
+		context.clearRect(0, 0, canvas.width, canvas.height);
+		delete canvas.dataset.shaderRenderer;
 	}
 
 	const size = typeof ResizeObserver === 'function' ? new ResizeObserver(invalidate) : null;
@@ -492,8 +574,7 @@ export function attachVinylShader(canvas, initialOptions) {
 		typeof IntersectionObserver === 'function'
 			? new IntersectionObserver(([entry]) => {
 					intersecting = entry.isIntersecting;
-					if (!intersecting) previousTime = null;
-					schedule();
+					if (options.visible == null) visibilityChanged();
 			  })
 			: null;
 	visibility?.observe(canvas);
@@ -503,36 +584,34 @@ export function attachVinylShader(canvas, initialOptions) {
 		invalidate();
 	}
 	reducedMotion.addEventListener('change', motionChanged);
-	document.addEventListener('visibilitychange', motionChanged);
+	document.addEventListener('visibilitychange', visibilityChanged);
 	schedule();
 
 	return {
 		update(next) {
+			const changedKind = options.kind !== next.kind;
 			const changedArtwork =
-				options.kind !== next.kind ||
-				(next.kind === 'figma' && options.treatment !== next.treatment);
+				changedKind ||
+				(next.kind === 'figma'
+					? options.treatment !== next.treatment
+					: options.properties !== next.properties);
 			if (options.visible !== next.visible || options.animate !== next.animate) previousTime = null;
 			options = next;
 			timeline = playheadTimeline(options);
 			if (changedArtwork) {
-				initialization += 1;
-				initializing = false;
-				cancelAnimationFrame(frame);
-				frame = 0;
-				renderer?.destroy?.();
-				renderer = null;
-				ready = false;
-				elapsed = 0;
-				previousTime = null;
+				resetArtwork(changedKind || next.kind === 'figma');
 			}
+			if (!canRender()) park();
 			invalidate();
 		},
 		destroy() {
 			disposed = true;
+			initialization?.abort();
+			initialization = null;
 			renderer?.destroy?.();
-			cancelAnimationFrame(frame);
+			park();
 			reducedMotion.removeEventListener('change', motionChanged);
-			document.removeEventListener('visibilitychange', motionChanged);
+			document.removeEventListener('visibilitychange', visibilityChanged);
 			visibility?.disconnect();
 			size?.disconnect();
 		}

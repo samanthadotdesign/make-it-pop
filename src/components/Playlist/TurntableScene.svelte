@@ -12,11 +12,12 @@
 	export let backdropActive = false;
 	export let inspectable = false;
 	export let visible = true;
+	export let preview = false;
 
 	const dispatch = createEventDispatcher();
 	const desktopQuery = '(min-width: 768px)';
 	const restingPhases = new Set(['product', 'paused', 'playing', 'exchange']);
-	const fallbackMotion = { stylusLanded: true, sequenceComplete: true, exchangeReady: true };
+	const fallbackMotion = { sequenceComplete: true, exchangeReady: true };
 	let canvas;
 	let runtime;
 	let raycaster;
@@ -34,7 +35,6 @@
 	let backdropFramePending = false;
 	let ready = false;
 	let unavailable = false;
-	let pendingCue = false;
 	let pendingAssembly = false;
 	let pendingExchange = false;
 	let needsDraw = true;
@@ -43,23 +43,39 @@
 	$: if (model) applyRecordDesign(model, recordSource, recordColor);
 	$: if (model) applyLabelDesign(model, labelSource, labelArtwork, labelColor);
 	$: if (visible) needsDraw = true;
+	$: if (preview) needsDraw = true;
+
+	function makeCanvasTexture(source, flipY = true) {
+		const texture = new runtime.CanvasTexture(source);
+		texture.flipY = flipY;
+		texture.colorSpace = runtime.SRGBColorSpace;
+		texture.generateMipmaps = false;
+		texture.minFilter = runtime.LinearFilter;
+		texture.magFilter = runtime.LinearFilter;
+		texture.userData.canvasWidth = source.width;
+		texture.userData.canvasHeight = source.height;
+		return texture;
+	}
+
+	function matchesCanvasTexture(texture, source) {
+		if (!texture) return !source;
+		// WebGL texture storage retains its original dimensions when a canvas resizes.
+		return (
+			texture.image === source &&
+			texture.userData.canvasWidth === source.width &&
+			texture.userData.canvasHeight === source.height
+		);
+	}
 
 	function applyRecordDesign(deck, source, color) {
 		const vinyl = deck.parts.VinylDisc.material;
 		const nextSource = source?.width && source?.height ? source : null;
 
-		if (nextSource !== (recordTexture?.image ?? null)) {
+		if (!matchesCanvasTexture(recordTexture, nextSource)) {
 			recordTexture?.dispose();
-			recordTexture = nextSource ? new runtime.CanvasTexture(nextSource) : null;
+			// The model already projects the round artwork through its planar glTF UVs.
+			recordTexture = nextSource ? makeCanvasTexture(nextSource, false) : null;
 			recordFramePending = false;
-			if (recordTexture) {
-				// The model already projects the full round artwork through its planar glTF UVs.
-				recordTexture.flipY = false;
-				recordTexture.colorSpace = runtime.SRGBColorSpace;
-				recordTexture.generateMipmaps = false;
-				recordTexture.minFilter = runtime.LinearFilter;
-				recordTexture.magFilter = runtime.LinearFilter;
-			}
 			vinyl.map = recordTexture;
 			vinyl.needsUpdate = true;
 		}
@@ -79,7 +95,7 @@
 	function applyLabelDesign(deck, source, artwork, color) {
 		const label = deck.materials.label;
 		const key = source ?? artwork;
-		if (key !== labelTextureKey) {
+		if (key !== labelTextureKey || (source && !matchesCanvasTexture(labelTexture, source))) {
 			labelTextureKey = key;
 			labelTexture?.dispose();
 			labelTexture = undefined;
@@ -87,9 +103,7 @@
 			setLabelMap(label, null);
 
 			if (source) {
-				labelTexture = new runtime.CanvasTexture(source);
-				labelTexture.generateMipmaps = false;
-				labelTexture.minFilter = runtime.LinearFilter;
+				labelTexture = makeCanvasTexture(source);
 				setLabelMap(label, labelTexture);
 			} else if (artwork) {
 				const loader = new runtime.TextureLoader();
@@ -120,10 +134,6 @@
 	}
 
 	function publishMotion(motion) {
-		if (pendingCue && motion.stylusLanded) {
-			pendingCue = false;
-			dispatch('cue');
-		}
 		if (pendingAssembly && motion.sequenceComplete) {
 			pendingAssembly = false;
 			dispatch('assembled');
@@ -144,23 +154,23 @@
 	}
 
 	export function refreshRecordArtwork(source) {
-		if (source === recordTexture?.image) recordFramePending = true;
+		if (source !== recordTexture?.image) return;
+		if (!matchesCanvasTexture(recordTexture, source)) applyRecordDesign(model, source, recordColor);
+		else recordFramePending = true;
 	}
 
 	export function refreshLabelArtwork(source) {
-		if (source === labelTexture?.image) labelFramePending = true;
+		if (source !== labelTexture?.image) return;
+		if (!matchesCanvasTexture(labelTexture, source)) {
+			applyLabelDesign(model, source, labelArtwork, labelColor);
+		} else labelFramePending = true;
 	}
 
 	function updateBackdrop(stage) {
-		if (backdropSource !== (backdropTexture?.image ?? null)) {
+		if (!matchesCanvasTexture(backdropTexture, backdropSource)) {
 			backdropTexture?.dispose();
-			backdropTexture = backdropSource ? new runtime.CanvasTexture(backdropSource) : null;
-			if (backdropTexture) {
-				backdropTexture.colorSpace = runtime.SRGBColorSpace;
-				backdropTexture.generateMipmaps = false;
-				backdropTexture.minFilter = runtime.LinearFilter;
-				backdropTexture.matrixAutoUpdate = false;
-			}
+			backdropTexture = backdropSource ? makeCanvasTexture(backdropSource) : null;
+			if (backdropTexture) backdropTexture.matrixAutoUpdate = false;
 			stage.setBackdrop(backdropTexture);
 			needsDraw = true;
 		}
@@ -191,21 +201,14 @@
 
 	export function start() {
 		if (pendingAssembly || model?.playback.state.wantsPlayback) return;
-		pendingCue = true;
 		pendingAssembly = true;
 		pendingExchange = false;
 		model?.playback.startPlayback();
 		redrawMotion();
 		if (unavailable) publishMotion(fallbackMotion);
-		else if (!ready && !window.matchMedia(desktopQuery).matches) {
-			// Start audio while the mobile model loads, retaining the queued assembly.
-			pendingCue = false;
-			dispatch('cue');
-		}
 	}
 
 	export function pause() {
-		pendingCue = false;
 		pendingAssembly = false;
 		if (model?.playback.state.wantsPlayback) {
 			model.playback.pausePlayback();
@@ -214,12 +217,25 @@
 	}
 
 	export function unload() {
-		pendingCue = false;
 		pendingAssembly = false;
 		pendingExchange = true;
 		model?.playback.unloadPlayback();
 		redrawMotion();
-		if (unavailable) publishMotion(fallbackMotion);
+		if (!ready || !visible || preview) {
+			// No record is visible in these states, so an exchange need not wait for animation.
+			model?.playback.update(12);
+			publishMotion(fallbackMotion);
+		}
+	}
+
+	export function reset() {
+		pendingAssembly = false;
+		pendingExchange = false;
+		if (model) {
+			model.playback.showProduct();
+			model.playback.update(12);
+		}
+		redrawMotion();
 	}
 
 	export function inspectPaused() {
@@ -382,6 +398,7 @@
 			}
 
 			model = loaded;
+			const previewPose = { ...model.playback.state };
 			applyRecordDesign(model, recordSource, recordColor);
 			applyLabelDesign(model, labelSource, labelArtwork, labelColor);
 
@@ -436,16 +453,18 @@
 				// Finish the mechanical sequence quickly when reduced motion is enabled.
 				const step =
 					reduceMotion && finishMotion ? 12 : Math.min((now - previousTime) / 1000, 0.05);
-				const motion = model.playback.update(step);
+				const playbackMotion = model.playback.update(step);
 				previousTime = now;
 				finishMotion = false;
 
-				// Keep playback cues and record swaps running without drawing behind the shelf.
+				// Keep record exchanges moving without drawing behind the shelf.
 				if (!visible) {
-					publishMotion(motion);
+					publishMotion(playbackMotion);
 					return;
 				}
 				updateBackdrop(stage);
+				// Preview the empty deck while the selected record continues underneath.
+				const motion = preview ? previewPose : playbackMotion;
 
 				const rotation = reduceMotion ? 0 : motion.rotation;
 				const coverMoving = Math.abs(motion.cover - previousCover) > 0.0001;
@@ -465,8 +484,10 @@
 					!coverMoving &&
 					!liveArtwork &&
 					rotation === previousRotation
-				)
+				) {
+					publishMotion(playbackMotion);
 					return;
+				}
 
 				try {
 					model.applyMotion(motion);
@@ -512,7 +533,7 @@
 				previousExplosion = motion.explosion;
 				previousCover = motion.cover;
 				if (!ready) ready = true;
-				publishMotion(motion);
+				publishMotion(playbackMotion);
 			});
 		}
 
