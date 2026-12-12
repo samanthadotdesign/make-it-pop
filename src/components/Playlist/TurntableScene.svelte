@@ -8,7 +8,7 @@
 	export let labelArtwork = null;
 	export let labelSource = null;
 	export let recordSource = null;
-	export let backdropSource = null;
+	export let backdropSurface = null;
 	export let backdropActive = false;
 	export let inspectable = false;
 	export let visible = true;
@@ -33,6 +33,7 @@
 	let labelFramePending = false;
 	let backdropTexture;
 	let backdropFramePending = false;
+	let renderedBackdropSurface = null;
 	let ready = false;
 	let unavailable = false;
 	let pendingAssembly = false;
@@ -44,6 +45,9 @@
 	$: if (model) applyLabelDesign(model, labelSource, labelArtwork, labelColor);
 	$: if (visible) needsDraw = true;
 	$: if (preview) needsDraw = true;
+	$: backdropSource = backdropSurface?.canvas ?? null;
+	$: showCanvas =
+		ready && renderedBackdropSurface === backdropSurface && (!backdropActive || !!backdropSource);
 
 	function makeCanvasTexture(source, flipY = true) {
 		const texture = new runtime.CanvasTexture(source);
@@ -352,7 +356,7 @@
 
 		async function open() {
 			const compact = !desktopLayout.matches;
-			// Fetch the model and engine together while the poster and playback controls are visible.
+			// Fetch the model and engine together while the room and playback controls are visible.
 			const modelBytes = fetchTurntableModel(`${base}/models/acrylic-turntable.glb`, {
 				preferCompressed: compact,
 				signal: modelRequest.signal
@@ -457,8 +461,8 @@
 				previousTime = now;
 				finishMotion = false;
 
-				// Keep record exchanges moving without drawing behind the shelf.
-				if (!visible) {
+				// Keep record exchanges moving while the stage is hidden or the shader is loading.
+				if (!visible || (backdropActive && !backdropSource)) {
 					publishMotion(playbackMotion);
 					return;
 				}
@@ -532,6 +536,7 @@
 				previousPhase = motion.phase;
 				previousExplosion = motion.explosion;
 				previousCover = motion.cover;
+				renderedBackdropSurface = backdropSurface;
 				if (!ready) ready = true;
 				publishMotion(playbackMotion);
 			});
@@ -543,20 +548,22 @@
 </script>
 
 <div class="turntable stage" class:backdrop={backdropActive}>
-	<img
-		class:poster-obscured={ready}
-		src="{base}/models/studio-hero.jpg"
-		alt={unavailable ? 'Clear acrylic turntable with silver hardware' : ''}
-		decoding="async"
-		fetchpriority="high"
-	/>
-	{#if !ready && !unavailable}
-		<p class="loading" role="status">Loading turntable…</p>
+	{#if !backdropActive}
+		<img
+			class:poster-obscured={showCanvas}
+			src="{base}/models/studio-hero.jpg"
+			alt={unavailable ? 'Clear acrylic turntable with silver hardware' : ''}
+			decoding="async"
+			fetchpriority="high"
+		/>
+		{#if !ready && !unavailable}
+			<p class="loading" role="status">Loading turntable…</p>
+		{/if}
 	{/if}
 	<canvas
 		bind:this={canvas}
-		class:ready
-		tabindex={ready ? 0 : -1}
+		class:ready={showCanvas}
+		tabindex={showCanvas ? 0 : -1}
 		aria-label={inspectable
 			? '3D turntable. Drag or use the arrow keys to pan. Press Enter to see the separated parts.'
 			: '3D turntable. Drag or use the arrow keys to pan.'}
@@ -605,7 +612,7 @@
 
 	.poster-obscured {
 		visibility: hidden;
-		transition: visibility 0s linear 180ms;
+		transition: visibility 0s linear var(--reveal-duration);
 	}
 
 	.loading {
@@ -631,7 +638,12 @@
 		opacity: 0;
 		cursor: grab;
 		touch-action: none;
-		transition: opacity 180ms ease-out;
+		transition: opacity var(--reveal-duration) ease-out;
+	}
+
+	.backdrop canvas.ready {
+		/* Let the full-room shader finish fading in before showing the sampled frame. */
+		transition-delay: var(--reveal-duration);
 	}
 
 	canvas:active {
@@ -649,11 +661,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		canvas,
-		.poster-obscured {
-			transition: none;
-		}
-
 		.loading {
 			animation-duration: 0s;
 		}
