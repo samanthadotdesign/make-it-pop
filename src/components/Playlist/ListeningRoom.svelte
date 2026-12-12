@@ -8,6 +8,7 @@
 		playListeningAudio,
 		prepareListeningAnalysis
 	} from '@utils/listeningAudio.js';
+	import { listeningBackdropTreatment } from '@utils/listeningBackdrop.js';
 	import { activeShelfRecord, shelfRecords } from '@utils/shelfCatalog.js';
 	import ListeningBackdrop from './ListeningBackdrop.svelte';
 	import RecordArtwork from './RecordArtwork.svelte';
@@ -27,7 +28,7 @@
 	let audio;
 	let recordSource = null;
 	let labelSource = null;
-	let backdropSource = null;
+	let backdropSurface = null;
 	let trackIndex = record.tracks.findIndex(({ src }) => src);
 	let playing = false;
 	let started = false;
@@ -66,13 +67,15 @@
 	$: nowPlaying = started
 		? { record, track, status, canPause: !!canPause, canToggle, togglePlayback }
 		: null;
-	$: backdropTreatment = displayedRecord.treatment?.backdrop ?? displayedRecord.treatment;
-	$: hasVisualizer =
-		visible &&
-		!!backdropTreatment &&
-		['moving', 'galaxy', 'water'].includes(backdropTreatment.kind);
+	$: backdropTreatment = listeningBackdropTreatment(displayedRecord);
+	$: hasVisualizer = visible && !!backdropTreatment;
 	$: visualizerActive = hasVisualizer && prefersVisualizer;
-	$: if (!visualizerActive) backdropSource = null;
+	$: if (
+		backdropSurface &&
+		(!visualizerActive || backdropSurface.treatment !== backdropTreatment)
+	) {
+		backdropSurface = null;
+	}
 
 	function toggleVisualizer() {
 		prefersVisualizer = !prefersVisualizer;
@@ -362,7 +365,7 @@
 				treatment={backdropTreatment}
 				playing={playing && !preview}
 				animate={!reducedMotion && (!started || !!preview || cueing || playing)}
-				on:surface={(event) => (backdropSource = event.detail.canvas)}
+				on:surface={(event) => (backdropSurface = event.detail)}
 				on:frame={() => deck?.refreshBackdrop()}
 			/>
 		</div>
@@ -394,7 +397,7 @@
 					labelArtwork={record.labelArtwork}
 					{labelSource}
 					{recordSource}
-					{backdropSource}
+					{backdropSurface}
 					backdropActive={visualizerActive}
 					{visible}
 					preview={!!preview}
@@ -568,6 +571,7 @@
 		--panel-peek: min(420px, calc(var(--panel-height) * 0.52));
 		--player-background: #c8c8c8;
 		--layout-motion: 400ms cubic-bezier(0.22, 1, 0.36, 1);
+		--reveal-duration: 180ms;
 		position: fixed;
 		inset: 0;
 		isolation: isolate;
@@ -924,6 +928,10 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.room {
+			--reveal-duration: 0ms;
+		}
+
 		.model,
 		.visualizer-toggle,
 		.played.advancing {
